@@ -1,0 +1,230 @@
+=base:build-info.json
+{"layout":"documentation"
+,"publicationStatus":"Public"
+,"group":"Serving"
+,"order":35
+}
+
+=base:preamble.json
+{"author": "Lucas DiCioccio"
+,"title": "Forward authentication (experimental)"
+}
+
+=base:topic.json
+{"topics":["how-to"]
+,"keywords":["authentication", "serving", "multisite", "oauth2-proxy"]
+}
+
+=base:social.json
+{"twitter": "lucasdicioccio"
+,"linkedin": "lucasdicioccio"
+,"github": "lucasdicioccio"
+}
+
+=base:main-css.css
+@import "/css/dev.css";
+@import "/css/colors.css";
+@import "/css/article.css";
+@import "/css/navigation.css";
+@import "/css/documentation.css";
+
+.experimental {
+  border-left: 4px solid darksalmon;
+  padding: 0.2em 1em;
+}
+
+=base:summary.cmark
+
+Put a site served by `serve` or `multisite` behind an external authentication
+service, the way Traefik's ForwardAuth or nginx's `auth_request` do.
+
+=base:main-content.cmark
+
+::: {.experimental}
+**Experimental.** Forward authentication is new. Its command-line flags, its
+JSON field and its behavior may still change, and it only protects whole sites
+(see [known limits](#known-limits)). Try it, and report what is missing on
+[GitHub](https://github.com/kitchensink-tech/kitchensink/issues).
+:::
+
+Kitchen-Sink can ask an external authentication service before serving
+anything. Single sign-on, passwords and sessions all live in that service (for
+instance [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/),
+Authelia, Pomerium, or a small service of your own); Kitchen-Sink only follows
+its verdict. Without a forward-auth setting, nothing changes.
+
+# How a request is checked
+
+For every request, before the site sees it, Kitchen-Sink sends a `GET` without
+a body to the auth service. That subrequest carries:
+
+- the headers of the original request (cookies, `Authorization`, ...), minus
+  the hop-by-hop ones and those that describe the original connection or body
+  (`Host`, `Content-Length`, `Content-Type`, `Expect`);
+- `X-Forwarded-Method`, the method of the original request;
+- `X-Forwarded-Proto`, `https` when the request came over TLS, `http`
+  otherwise;
+- `X-Forwarded-Host`, the `Host` of the original request;
+- `X-Forwarded-Uri`, its path and query string.
+
+Client-sent `X-Forwarded-*` headers of the same names are replaced, not passed
+along. Redirects answered by the auth service are not followed. Then:
+
+- A `2xx` answer lets the request through. The headers listed as response
+  headers (see below; for instance `X-Forwarded-User`) are copied from that
+  answer onto the request. A header of one of those names sent by the client is
+  always dropped, so it cannot be forged.
+- Any other answer is returned to the client as is: status, headers (notably
+  `Location` and `Set-Cookie`) and body. A `302` to the login page of an
+  identity provider, or a `401` with a `WWW-Authenticate` challenge, just
+  work.
+- When the service cannot be reached or does not answer in time (10 seconds
+  by default), the request fails with a `503`: nothing is served without a
+  verdict.
+
+The auth URL is checked once, at startup: one that does not parse stops the
+daemon.
+
+# With serve
+
+Two flags of the `serve` command turn the check on:
+
+- `--forwardAuthUrl <url>`: the auth service, checked before every request.
+- `--forwardAuthHeader <name>`: a header copied from a `2xx` answer onto the
+  request; repeat the flag for several headers.
+
+`$ kitchen-sink serve --srcDir website-src --servMode SERVE --httpPort 7655 --forwardAuthUrl http://127.0.0.1:4180/oauth2/auth --forwardAuthHeader X-Forwarded-User`
+
+The check wraps everything the daemon answers, in `SERVE` and `DEV` modes
+alike, over HTTP and HTTPS: the pages, the `/api` proxy, the `/dev` routes,
+and the `/status` and `/metrics` routes. The timeout is not settable from the
+command line: it is 10 seconds.
+
+# With multisite
+
+Each site of a [multisite](/features.html#server-mode) JSON configuration can
+carry an optional `forwardAuth` field. When it is absent or `null`, that site
+is not checked. Otherwise it is an object:
+
+- `url` (required): the auth service of this site.
+- `responseHeaders` (optional, default none): the names of the headers copied
+  from a `2xx` answer onto the request, like `--forwardAuthHeader`.
+- `timeoutSeconds` (optional, default `10`): how long to wait for the auth
+  service.
+
+Every site has its own setting, so one daemon can serve public sites next to
+protected ones, each protected site with its own auth service. Below,
+`team.example.com` is checked by an oauth2-proxy listening on port `4180`,
+`clients.example.com` by another service of your own on port `9000`, and
+`www.example.com`, without `forwardAuth`, is public:
+
+```json
+{ "services":
+  [ { "domain": "team.example.com", "extraDomains": []
+    , "tls": [{ "sniDomains": null, "certificate": { "tag": "AcmeCertificate" } }]
+    , "site": { "tag": "KitchenSinkDirectorySource"
+              , "contents": { "path": "/srv/team"
+                            , "metadata": { "title": "Team notes", "publishURL": "https://team.example.com" }
+                            , "execRoot": null } }
+    , "api": { "tag": "NoProxying" }
+    , "forwardAuth":
+        { "url": "http://127.0.0.1:4180/"
+        , "responseHeaders": ["X-Auth-Request-User", "X-Auth-Request-Email"]
+        }
+    }
+  , { "domain": "clients.example.com", "extraDomains": []
+    , "tls": [{ "sniDomains": null, "certificate": { "tag": "AcmeCertificate" } }]
+    , "site": { "tag": "KitchenSinkDirectorySource"
+              , "contents": { "path": "/srv/clients"
+                            , "metadata": { "title": "Client area", "publishURL": "https://clients.example.com" }
+                            , "execRoot": null } }
+    , "api": { "tag": "NoProxying" }
+    , "forwardAuth":
+        { "url": "http://127.0.0.1:9000/check"
+        , "responseHeaders": ["X-Forwarded-User"]
+        , "timeoutSeconds": 3
+        }
+    }
+  , { "domain": "www.example.com", "extraDomains": ["example.com"]
+    , "tls": [{ "sniDomains": null, "certificate": { "tag": "AcmeCertificate" } }]
+    , "site": { "tag": "KitchenSinkDirectorySource"
+              , "contents": { "path": "/srv/www"
+                            , "metadata": { "title": "Example", "publishURL": "https://www.example.com" }
+                            , "execRoot": null } }
+    , "api": { "tag": "NoProxying" }
+    }
+  ]
+, "fallback": { "tag": "FallbackWithOminousError" }
+}
+```
+
+A site's check covers its pages and its `/api` proxy. A `FallbackSite` can
+carry its own `forwardAuth` too; the `FallbackWithOminousError` fallback is
+never checked (it serves nothing).
+
+# Pairing with oauth2-proxy
+
+This is a sketch, not a tested recipe: read it next to the [oauth2-proxy
+documentation](https://oauth2-proxy.github.io/oauth2-proxy/), which is the
+authority on its flags.
+
+oauth2-proxy has two endpoints that fit:
+
+- `/oauth2/auth` answers `202` to a signed-in request and `401` otherwise.
+  Kitchen-Sink relays that `401` as is, so a browser shows a bare error
+  instead of a login page: this fits API clients better than people.
+- With `--upstream=static://202` and `--reverse-proxy=true`, its root answers
+  `202` to a signed-in request and starts the sign-in otherwise (with
+  `--skip-provider-button`, straight as a redirect to the identity provider).
+  Kitchen-Sink relays that redirect, which is what a browser needs. This is the
+  `url` of `team.example.com` above. `--reverse-proxy=true` makes oauth2-proxy
+  read the `X-Forwarded-*` headers to know which page to come back to.
+
+Since every path of a protected site goes through the check, the sign-in
+callback of oauth2-proxy cannot live on that site: give oauth2-proxy a host of
+its own (say `auth.example.com`, reached however you like; for instance a
+multisite site with `"site": { "tag": "NoFiles" }` and
+`"api": { "tag": "SlashApiProxy", "contents": ["127.0.0.1", 4180] }` proxies
+everything to it), and share its cookie across the protected hosts. Roughly:
+
+```
+oauth2-proxy \
+  --http-address=127.0.0.1:4180 \
+  --provider=<your provider> --client-id=<id> --client-secret=<secret> \
+  --cookie-secret=<secret> --cookie-domain=.example.com \
+  --whitelist-domain=.example.com \
+  --redirect-url=https://auth.example.com/oauth2/callback \
+  --email-domain=example.com \
+  --reverse-proxy=true --upstream=static://202 --skip-provider-button \
+  --set-xauthrequest=true
+```
+
+`--set-xauthrequest` asks oauth2-proxy for `X-Auth-Request-User` and
+`X-Auth-Request-Email` headers, which `responseHeaders` then copies onto the
+request (check which headers your version puts on its answer). The pages of a
+Kitchen-Sink site are static, so those headers matter for the backends behind
+the [`/api` proxy](/features.html#server-mode), which receive the request with
+them.
+
+# Known limits
+
+- **Whole site only.** There are no per-path rules: a site cannot keep a
+  public page, nor exempt a login callback, which is why oauth2-proxy needs a
+  host of its own above.
+- **Operational routes are checked too, with serve.** `/status` and
+  `/metrics` are behind the check, so a monitoring probe or a Prometheus
+  scraper must pass it. With `multisite` it is the other way around: those
+  two routes are answered by the daemon before a site is picked, on every
+  host name, and no site's `forwardAuth` covers them (mind what `/metrics`
+  tells about your sites).
+- **The `/api` proxy is behind the check**, like the pages.
+- **`X-Forwarded-Host` has no port with multisite.** `multisite` drops the port
+  from the `Host` header before picking a site, so its auth service sees
+  `team.example.com` even for `team.example.com:8443`. `serve` passes the
+  `Host` header as the client sent it.
+- **`X-Forwarded-Proto` describes the connection Kitchen-Sink received.**
+  Behind another proxy that terminates TLS, it says `http`.
+- **One subrequest per request**, with no caching of verdicts: keep the auth
+  service close (on the same machine, ideally) and fast.
+- **No timeout flag for serve**: `serve` always waits 10 seconds; only
+  `multisite` has `timeoutSeconds`.
