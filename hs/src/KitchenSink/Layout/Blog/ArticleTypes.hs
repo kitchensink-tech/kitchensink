@@ -14,6 +14,7 @@ data ArticleLayout
     = UnknownLayout Text
     | ErrorLayout AssemblerError
     | PublishedArticle
+    | ChromelessArticle
     | UpcomingArticle
     | ArchivedArticle
     | IndexPage
@@ -47,6 +48,7 @@ default article layout, hence counts as one.
 isArticleLikeLayout :: ArticleLayout -> Bool
 isArticleLikeLayout l = case l of
     PublishedArticle -> True
+    ChromelessArticle -> True
     UpcomingArticle -> True
     ArchivedArticle -> True
     DocumentationPage -> True
@@ -67,6 +69,7 @@ layoutNameFor art =
 -- | TODO: find a proper name for the user-input layout-type that we find in the BuildInfo section.
 effectiveLayout :: PublicationStatus -> Text -> ArticleLayout
 effectiveLayout Public "article" = PublishedArticle
+effectiveLayout Public "chromeless-article" = ChromelessArticle
 effectiveLayout Public "index" = IndexPage
 effectiveLayout Public "topics" = TopicListingTemplate
 effectiveLayout Public "hashtags" = HashTagListingTemplate
@@ -80,6 +83,7 @@ effectiveLayout Public "dynamic" = DynamicPage
 effectiveLayout Public "not-found" = NotFoundPage
 effectiveLayout Public t = UnknownLayout t
 effectiveLayout Upcoming "article" = UpcomingArticle
+effectiveLayout Upcoming "chromeless-article" = ChromelessArticle
 effectiveLayout Upcoming "application" = SinglePageApp
 effectiveLayout Upcoming "gallery" = ImageGallery
 effectiveLayout Upcoming "listing" = VariousListing

@@ -385,6 +385,7 @@ siteTargets execRoot prefix extra site = allTargets
         , (ArchivedArticle, archivedArticleLayout)
         , (UpcomingArticle, upcomingArticleLayout)
         , (PublishedArticle, articleLayout)
+        , (ChromelessArticle, chromelessArticleLayout)
         , (DocumentationPage, documentationLayout)
         , (CorporatePage, corporateLayout)
         , (NotFoundPage, notFoundLayout)
@@ -516,6 +517,33 @@ siteTargets execRoot prefix extra site = allTargets
                                 , assembleFooter
                                 ]
                         , const $ pure $ siteFooter extra
+                        ]
+                ]
+
+    {- | @chromeless-article@: a piece of writing (its metadata is an
+    article's: OpenGraph type @article@, JSON-LD @BlogPosting@ with author,
+    headline and publication date) rendered with the bare body of the
+    @listing@ layout: only the page's main content, with no navigation,
+    menu, search box (hence no search script and none of the JSON indexes it
+    fetches), byline, glossary or footer. For sites that bring their own
+    chrome.
+    -}
+    chromelessArticleLayout ::
+        DestinationLocation ->
+        DestinationLocation ->
+        DestinationLocation ->
+        Article [Text] ->
+        Assembler LText.Text
+    chromelessArticleLayout dloc jsondloc txtdloc =
+        htmldoc
+            $ mconcat
+                [ htmlhead (MetaHeaders extra dloc jsondloc txtdloc rootAtomDLoc) assembleStyle
+                , htmlbody
+                    $ mconcat
+                        [ wrap (div_ [id_ "listing", class_ "chromeless-article"])
+                            $ mconcat
+                                [ assembleMain urlPrefix
+                                ]
                         ]
                 ]
 

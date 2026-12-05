@@ -151,8 +151,12 @@ of a reading column, no byline/date/topics), composed from the
 [corporate components](/corporate-components.html) tramaj library, and
 `not-found` for the page a web server shows for a missing URL (always written
 to `/404.html` whatever the source file is named, `noindex` by default, and
-left out of the sitemap, the feeds and the article listings). Overall, except for index,
-topics, documentation and corporate, the layout of content does not
+left out of the sitemap, the feeds and the article listings), and
+`chromeless-article` for [articles on a site that brings its own
+chrome](/chromeless-article-layout.html) (the bare body of `listing`, without
+navigation, search box or footer, but with an article's metadata: OpenGraph
+type `article` and a JSON-LD `BlogPosting`). Overall, except for index,
+topics, documentation, corporate and chromeless-article, the layout of content does not
 change significantly besides the HTML-nesting (which then allows you to modify
 CSS or hijack DOM elements for single-page apps).
 
