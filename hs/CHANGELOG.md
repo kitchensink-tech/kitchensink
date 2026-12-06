@@ -2,6 +2,12 @@
 
 ## Added
 
+- A `chromeless-article` layout for article pages on a site that brings its
+  own chrome: it renders the bare body of the `listing` layout (main content
+  only, in `<div id="listing" class="chromeless-article">`, without
+  navigation, menu, search box, footer, byline or glossary) but counts as an
+  article for page metadata (og:type `article` and a JSON-LD `BlogPosting`
+  with headline, author and datePublished from the preamble).
 - A per-page `externalLinks` object in `=base:build-info.json`: with
   `{"noreferrer": true}`, the links of that page's cmark sections (main
   content, summary, callout and faq bodies) whose target starts with

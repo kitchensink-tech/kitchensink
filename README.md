@@ -31,7 +31,7 @@ website-src/  -- the Kitchen-Sink source for the main website, which doubles as 
 
 ## requirements
 
-- some Haskell installation with cabal (tested with GHC 9.2.4)
+- some Haskell installation with cabal (tested with GHC 9.10.3, the version pinned in `hs/cabal.project`)
 - (optional) graphviz for generating images from dot-sources
 
 ## build and install

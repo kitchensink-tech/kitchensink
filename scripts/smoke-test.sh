@@ -340,7 +340,7 @@ check_no_grep 'class="doc-nav"' "${web}/features.html"
 check_grep 'id="doc-search" data-index="/json/doc-search.json"' "${web}/documentation-layout.html"
 check_file "${web}/js/doc-search.js"
 check_json 'map(select(.url == "/documentation-layout.html#using-the-layout" and .heading == "Using the layout" and (.text | contains("build-info")))) | length == 1' "${web}/json/doc-search.json"
-check_json 'map(select(.heading == null)) | map(.url) == ["/getting-started.html", "/sections.html", "/sections-templating.html", "/other-formats.html", "/kitchen-sink-dot-json.html", "/layouts.html", "/corporate-components.html", "/documentation-layout.html", "/documentation-ordering.html", "/documentation-navigation.html", "/engine.html", "/development.html"]' "${web}/json/doc-search.json"
+check_json 'map(select(.heading == null)) | map(.url) == ["/getting-started.html", "/sections.html", "/sections-templating.html", "/other-formats.html", "/kitchen-sink-dot-json.html", "/layouts.html", "/corporate-components.html", "/documentation-layout.html", "/documentation-ordering.html", "/documentation-navigation.html", "/forward-auth.html", "/engine.html", "/development.html"]' "${web}/json/doc-search.json"
 check_file "${web}/gen/out/index.cmark__gen-git-head-sha.txt"
 # the output-directory listing does not need a website-www/ checkout (a fresh
 # worktree has none): a missing directory is reported, not a failed target

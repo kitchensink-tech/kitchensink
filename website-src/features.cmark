@@ -161,6 +161,14 @@ GET /js/search-box.js
   Status: 200 OK 0.000694164s
 ```
 
+Pages that Kitchen-Sink renders (articles, the index, topic and hashtag
+listings) also answer at their URL without the `.html` extension: `/features`
+serves the same page as `/features.html`. The `.html` URL still wins when both
+exist, raw `.html` files copied from the source directory are not aliased, and
+generated links, the sitemap and the atom feed keep the `.html` URLs. `produce`
+writes nothing extra for this: most static hosts already map `/foo` to
+`foo.html`.
+
 Kitchen-Sink also supports HTTPS via TLS .pem key and certificate files.
 
 `$ kitchen-sink serve --srcDir website-src --outDir website-www --servMode SERVE --httpsPort 443 --tlsCertFile <mycert.pem> --tlsKeyFile <key.pem>`
