@@ -1,7 +1,18 @@
-# Unreleased
+# 0.3.0.0
+
+A major version per the PVP: the library moves to new major versions of
+dependencies whose types it exposes (aeson 2.3, crypton 2.x, tls 2.4+,
+tramaj-hs 0.5), exposed records gain fields, and dev-server routes are
+removed.
 
 ## Added
 
+- A `chromeless-article` layout for article pages on a site that brings its
+  own chrome: it renders the bare body of the `listing` layout (main content
+  only, in `<div id="listing" class="chromeless-article">`, without
+  navigation, menu, search box, footer, byline or glossary) but counts as an
+  article for page metadata (og:type `article` and a JSON-LD `BlogPosting`
+  with headline, author and datePublished from the preamble).
 - A per-page `externalLinks` object in `=base:build-info.json`: with
   `{"noreferrer": true}`, the links of that page's cmark sections (main
   content, summary, callout and faq bodies) whose target starts with
@@ -34,12 +45,13 @@
   `tls >=2.4.12 && <2.7`, `http-client-tls >=0.4 && <0.5` and
   `tramaj-hs >=0.5 && <0.6`; `memory` is replaced by `ram` (crypton 2.x's
   `Data.ByteArray`). These are major-version changes of dependencies whose
-  types the library exposes, so the next release is a major one (0.3.0.0).
-- prodapi-core/web/proxy and acme-not-a-joke(-wai/-warp), as released on
-  Hackage, still cap aeson, crypton, tls (and, through them, jose,
-  crypton-x509, http-client-tls) below these versions. `hs/cabal.project`
-  lifts their caps with `allow-newer` until they are released with wider
-  bounds; a downstream project needs the same stanza meanwhile.
+  types the library exposes, hence the major version.
+- Works with the Hackage revisions of acme-not-a-joke(-wai/-warp), which
+  admit aeson 2.3, crypton 2.x and tls 2.6, without `allow-newer`.
+  prodapi-core/web/proxy as released on Hackage still cap aeson below 2.3
+  (and prodapi-proxy tls below 2.5) until their metadata revisions are
+  published; meanwhile `hs/cabal.project`, and a downstream project, need
+  `allow-newer` on `prodapi-core:*`, `prodapi-web:*` and `prodapi-proxy:*`.
 
 ## Removed
 
