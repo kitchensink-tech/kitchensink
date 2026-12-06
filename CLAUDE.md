@@ -27,7 +27,7 @@ cabal build lib:kitchen-sink   # library only (fastest feedback loop)
 
 The library is compiled with `-Wall`, and `cabal.project` enables the `werror` flag (`-Werror`) for development: any warning is a build failure there. The flag is off by default so the Hackage release does not break on newer GHCs.
 
-Running the tool (three subcommands, all in `KitchenSink.Engine`):
+Running the tool (subcommands `init`, `produce`, `serve`, `newarticle`, `multisite`, `hashpassword`, all in `KitchenSink.Engine`; the main ones):
 
 ```bash
 # one-shot build to a directory
@@ -46,6 +46,8 @@ kitchen-sink multisite --configFile sites.json --httpPort 80
 Flags are derived by `optparse-generic` from the `Action` record fields in `KitchenSink/Engine.hs` — that file is the authority when a flag name in the website docs looks stale.
 
 `--var name=value` injects variables available to tramaj sections.
+
+`serve` also takes ACME flags (`--acmeDomain`, `--acmeContact`, `--acmeDirectory`, `--acmeStateDir`; TLS-ALPN-01, `Engine.Acme`) and forward-auth flags (`--forwardAuthUrl`, `--forwardAuthHeader`; `Engine.ForwardAuth`). `multisite` takes the ACME account flags and per-stanza `AcmeCertificate` / `forwardAuth` fields instead.
 
 Rebuilding the site the project serves as its own docs, from the repo root:
 
@@ -99,7 +101,7 @@ The pipeline is `Site → [Target] → bytes`, and both `produce` and `serve` re
 - **`Engine/`** — the drivers.
   - `Engine.Runtime.Engine` is the four-function seam shared by every mode: `execLoadSite`, `execLoadMetaExtradata`, `evalTargets`, `execProduceTarget`. `Produce.run` just folds all targets through it; `Serve.run` builds the same `Engine` and hands it to a web app.
   - `Engine.Runtime.Runtime` adds dev-server concerns: fsnotify watch with debounce, a `BackgroundVal (Site ext)` that gets swapped on reload, a fan-out watch queue backing long-poll auto-reload, prometheus counters, and an optional proxy runtime.
-  - `Engine.OnTheFly` serves a request by evaluating targets *for that request* and matching on `destinationUrl` — nothing is written to disk in serve mode.
+  - `Engine.OnTheFly` serves a request by evaluating targets *for that request* and matching on `destinationUrl` — nothing is written to disk in serve mode. Rendered pages also match their URL without `.html` (`/foo` → `/foo.html`, the exact URL winning); raw copied `.html` files are not aliased.
   - `Engine.Api` / `Engine.Handlers` — servant API. `DevApi` adds `/dev/watch` and `/dev/targets` on top of the `/api` proxy and the raw on-the-fly handler. The former `commands` array (script buttons, `/dev/commands` + `/dev/command`) and `publishScript` key (`/dev/publish`) of `kitchen-sink.json` were removed, along with the `/dev/produce` and `/dev/reload` routes and the `add-dev-route.js` buttons; a config that still carries either key loads and the key is ignored.
   - `Engine.MultiSite` + `MultiSiteConfig` — JSON-configured multi-tenant serving with per-domain TLS/SNI and proxy directives. The stanzas are the Generic-derived aeson encodings of the `MultiSiteConfig` types: sum types are `{"tag": ..., "contents": ...}` objects (see the multisite check in `scripts/smoke-test.sh` for a minimal file). A `.dhall` config is rejected with a message.
 

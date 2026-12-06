@@ -91,7 +91,7 @@ you know how to install and run programming tools on your machine.
 Requirements correspond to the "left leaves" tools in the dependency graph.
 
 - some `git` installation
-- some Haskell installation with `cabal` (tested with `ghc` 9.2.4), we recommend [ghcup](https://www.haskell.org/ghcup/) if you have no Haskell toolchain preference yet
+- some Haskell installation with `cabal` (tested with `ghc` 9.10.3), we recommend [ghcup](https://www.haskell.org/ghcup/) if you have no Haskell toolchain preference yet
 - (optional) `graphviz` for generating images from dot-sources
 - (optional) other commands you may want to use to generate contents
 - (not covered) some publication script to host a directory of static-files online (e.g., GitHub pages, Netlify)
