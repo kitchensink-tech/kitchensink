@@ -21,6 +21,19 @@
   forward-auth and ACME (TLS-ALPN-01) certificates; a quadlet and a `podman
   run` example, `scripts/podman-smoke-test.sh`, and a "team site in a podman
   container" docs page. Built locally, not published.
+- Site-level structured data, from three optional `kitchen-sink.json` keys
+  (a site without them builds exactly as before):
+  - `canonicalRoot: true` makes the site index canonically the site root:
+    its `<link rel="canonical">`, `og:url`, JSON-LD `url` and sitemap entry
+    say `<publishURL><basePath>/` instead of `.../index.html`;
+  - `publisher` (`url`, `logo`, `legalName`, `email`, `sameAs`, all
+    optional) completes the JSON-LD `publisher` of every page, which so far
+    only had the site title as its `name`; `url` defaults to the site root,
+    a root-relative `logo` is made absolute; the index page also gets an
+    `Organization` node with the `sameAs` links;
+  - `websiteNode: true` adds a `WebSite` node (`name`, `url`) to the index
+    page's JSON-LD, which becomes an `@graph`.
+  `MetaData` gains a `seoSpec` field and `SiteInfo` the three keys.
 
 # 0.3.0.0
 

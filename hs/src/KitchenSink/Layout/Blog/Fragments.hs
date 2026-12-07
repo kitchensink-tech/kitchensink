@@ -410,17 +410,29 @@ metaheaders mh art = do
             , Just $ "url" .= urlForPage
             , Just $ "name" .= title p
             ]
-    let jsonLd =
+    let pageLd =
             flip fmap preamble $ \p ->
-                object
-                    $ catMaybes
-                    $ [Just $ "@context" .= ("https://schema.org" :: Text)]
-                        <> (if isArticleLike then blogPostingLd p else webPageLd p)
-                        <> [ fmap (\x -> "description" .= compactSummary x) summary
-                           , fmap (\link -> "image" .= [urlForImage link]) (topic >>= imageLink)
-                           , fmap (\d -> "dateModified" .= fmtUTC d) modifiedTime
-                           , Just $ "publisher" .= object ["@type" .= ("Organization" :: Text), "name" .= baseTitle extra]
-                           ]
+                catMaybes
+                    $ (if isArticleLike then blogPostingLd p else webPageLd p)
+                    <> [ fmap (\x -> "description" .= compactSummary x) summary
+                       , fmap (\link -> "image" .= [urlForImage link]) (topic >>= imageLink)
+                       , fmap (\d -> "dateModified" .= fmtUTC d) modifiedTime
+                       , Just $ "publisher" .= object (publisherLd [])
+                       ]
+    -- the site index also describes the site (WebSite) and its publisher
+    -- (Organization), as a graph, when the configuration asks for them
+    let siteNodes =
+            if isSiteIndexPath extra (destinationUrl dloc)
+                then
+                    catMaybes
+                        [ if seo.seoWebsiteNode then Just websiteLd else Nothing
+                        , fmap (\pub -> object (publisherLd ["sameAs" .= pub.publisherSameAs | not (List.null pub.publisherSameAs)])) seo.seoPublisher
+                        ]
+                else []
+    let jsonLd = case (pageLd, siteNodes) of
+            (Nothing, []) -> Nothing
+            (Just kvs, []) -> Just $ object (schemaContext : kvs)
+            (mkvs, nodes) -> Just $ object [schemaContext, "@graph" .= (maybe [] (\kvs -> [object kvs]) mkvs <> nodes)]
     pure
         $ mconcat
         $ catMaybes
@@ -461,7 +473,34 @@ metaheaders mh art = do
     atomLoc = mh.destinationAtom
     fmtUTC = Text.pack . iso8601Show
     property_ = Lucid.makeAttribute "property"
-    urlForPage = publishBaseURL extra <> destinationUrl dloc
+    seo = extra.seoSpec
+    schemaContext = "@context" .= ("https://schema.org" :: Text)
+    rootUrl = siteRootUrl extra
+    organizationId = rootUrl <> "#organization"
+    -- the publisher is the site title, plus whatever the configuration adds
+    publisherLd more = case seo.seoPublisher of
+        Nothing -> ["@type" .= ("Organization" :: Text), "name" .= baseTitle extra]
+        Just pub ->
+            catMaybes
+                [ Just $ "@type" .= ("Organization" :: Text)
+                , Just $ "@id" .= organizationId
+                , Just $ "name" .= baseTitle extra
+                , Just $ "url" .= maybe rootUrl (siteUrlFor extra) pub.publisherUrl
+                , fmap (\x -> "logo" .= siteUrlFor extra x) pub.publisherLogo
+                , fmap (\x -> "legalName" .= x) pub.publisherLegalName
+                , fmap (\x -> "email" .= x) pub.publisherEmail
+                ]
+                <> more
+    websiteLd =
+        object
+            $ catMaybes
+                [ Just $ "@type" .= ("WebSite" :: Text)
+                , Just $ "@id" .= (rootUrl <> "#website")
+                , Just $ "name" .= baseTitle extra
+                , Just $ "url" .= rootUrl
+                , fmap (\_ -> "publisher" .= object ["@id" .= organizationId]) seo.seoPublisher
+                ]
+    urlForPage = publishBaseURL extra <> canonicalPath extra (destinationUrl dloc)
     urlForAtom = publishBaseURL extra <> destinationUrl atomLoc
     urlForJSONPage = destinationUrl jsondloc
     urlForTextPage = destinationUrl textdloc
