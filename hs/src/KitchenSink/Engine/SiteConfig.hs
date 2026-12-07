@@ -11,7 +11,7 @@ import Data.Text qualified as Text
 import GHC.Generics (Generic)
 import Prelude ((&&))
 
-import KitchenSink.Layout.Blog.Metadata (FooterColumn (..), FooterSpec (..), HomeLinkSpec (..), MenuItem (..), defaultHomeLink)
+import KitchenSink.Layout.Blog.Metadata (FooterColumn (..), FooterSpec (..), HomeLinkSpec (..), MenuItem (..), PublisherSpec (..), SeoSpec (..), defaultHomeLink)
 import KitchenSink.Prelude
 
 data LinkedSite = LinkedSite
@@ -71,6 +71,20 @@ data FooterConfig = FooterConfig
 instance FromJSON FooterConfig
 instance ToJSON FooterConfig
 
+-- | The optional @publisher@ object of @kitchen-sink.json@: what the JSON-LD
+-- @publisher@ of every page carries besides the site title, and the
+-- @Organization@ node of the index page (with its @sameAs@ links).
+data PublisherConfig = PublisherConfig
+    { url :: Maybe Text
+    , logo :: Maybe Text
+    , legalName :: Maybe Text
+    , email :: Maybe Text
+    , sameAs :: Maybe [Text]
+    }
+    deriving (Generic, Show)
+instance FromJSON PublisherConfig
+instance ToJSON PublisherConfig
+
 data SiteInfo = SiteInfo
     { title :: Text
     , publishURL :: Text
@@ -80,6 +94,9 @@ data SiteInfo = SiteInfo
     , homeLink :: Maybe HomeLink
     , menu :: Maybe [NavEntry]
     , footer :: Maybe FooterConfig
+    , canonicalRoot :: Maybe Bool
+    , websiteNode :: Maybe Bool
+    , publisher :: Maybe PublisherConfig
     }
     deriving (Generic, Show)
 instance FromJSON SiteInfo
@@ -87,7 +104,17 @@ instance ToJSON SiteInfo
 
 defaultSiteInfo :: SiteInfo
 defaultSiteInfo =
-    SiteInfo "invalid siteconfig!" "/" Nothing Nothing Nothing Nothing Nothing Nothing
+    SiteInfo "invalid siteconfig!" "/" Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing
+
+-- | The structured-data choices: all off when the configuration says nothing.
+resolveSeo :: SiteInfo -> SeoSpec
+resolveSeo config =
+    SeoSpec
+        (fromMaybe False config.canonicalRoot)
+        (fromMaybe False config.websiteNode)
+        (fmap toPublisher config.publisher)
+  where
+    toPublisher p = PublisherSpec p.url p.logo p.legalName p.email (fromMaybe [] p.sameAs)
 
 -- | The home link to render, falling back to the defaults for whatever the
 -- configuration leaves out.

@@ -256,6 +256,7 @@ loadMetadata config = do
         <*> pure (resolveHomeLink config)
         <*> pure (resolveMenu config)
         <*> pure (resolveFooter config)
+        <*> pure (resolveSeo config)
   where
     noExtraHeaders _ = pure mempty
 

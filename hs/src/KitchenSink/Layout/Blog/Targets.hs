@@ -212,7 +212,7 @@ siteTargets execRoot prefix extra site = allTargets
 
     seoTargets :: [Target]
     seoTargets =
-        [ rootDataTarget urlPrefix prefix (Text.unlines $ fmap (\x -> publishBaseURL extra <> x) $ fmap (destinationUrl . destination . fst) $ List.filter ((/= NotFoundPage) . layoutNameFor . snd) articleTargets) "sitemap.txt"
+        [ rootDataTarget urlPrefix prefix (Text.unlines $ fmap (\x -> publishBaseURL extra <> canonicalPath extra x) $ fmap (destinationUrl . destination . fst) $ List.filter ((/= NotFoundPage) . layoutNameFor . snd) articleTargets) "sitemap.txt"
         , rootDataTarget urlPrefix prefix (atomFeedContent articleTargets) "atom.xml"
         ]
 

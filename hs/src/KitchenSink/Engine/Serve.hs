@@ -183,6 +183,7 @@ serveMetadataFromSiteInfo config = do
         <*> pure (resolveHomeLink config)
         <*> pure (resolveMenu config)
         <*> pure (resolveFooter config)
+        <*> pure (resolveSeo config)
   where
     noExtraHeaders _ = pure mempty
 
@@ -201,6 +202,7 @@ loadDevModeExtraData path = do
         <*> pure (resolveHomeLink config)
         <*> pure (resolveMenu config)
         <*> pure (resolveFooter config)
+        <*> pure (resolveSeo config)
   where
     jsReloadExtraHeaders :: Text -> Article ext [Text] -> Assembler ext (Lucid.Html ())
     jsReloadExtraHeaders prefix _ =

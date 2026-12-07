@@ -153,6 +153,36 @@ produce scaffold-menu "${menusite}" "${workdir}/scaffold-menu-www"
 check_grep '<ul class="site-menu"><li><a href="/features.html">Features</a>' "${workdir}/scaffold-menu-www/index.html"
 check_grep '<ul class="site-submenu"><li><a href="/sections-templating.html">Templating</a>' "${workdir}/scaffold-menu-www/index.html"
 
+# without `canonicalRoot`, `websiteNode` or `publisher`, the index keeps its
+# /index.html URL and its single-node JSON-LD with a name-only publisher
+check_grep 'rel="canonical" href="https://kitchensink.github.io/index.html"' "${www}/index.html"
+check_grep '^https://kitchensink.github.io/index.html$' "${www}/sitemap.txt"
+check_grep '"publisher":{"@type":"Organization","name":"Kitchen Sink Default Page"}' "${www}/index.html"
+check_no_grep '@graph' "${www}/index.html"
+
+# 1c. The same scaffold with the structured-data settings: canonical root,
+# full publisher on every page, WebSite and Organization nodes on the index.
+seosite="${workdir}/scaffold-seo"
+cp -r "${scaffold}/src" "${seosite}"
+jq '. + {canonicalRoot: true, websiteNode: true, publisher: {logo: "/images/mark.svg", legalName: "Example Inc.", email: "hello@example.com", sameAs: ["https://github.com/example"]}}' \
+  "${scaffold}/src/kitchen-sink.json" > "${seosite}/kitchen-sink.json"
+bash scaffolding/outputdir.sh "${workdir}/scaffold-seo-www" > /dev/null
+produce scaffold-seo "${seosite}" "${workdir}/scaffold-seo-www"
+seo="${workdir}/scaffold-seo-www"
+check_grep 'rel="canonical" href="https://kitchensink.github.io/"' "${seo}/index.html"
+check_grep 'property="og:url" content="https://kitchensink.github.io/"' "${seo}/index.html"
+check_grep '^https://kitchensink.github.io/$' "${seo}/sitemap.txt"
+check_no_grep '^https://kitchensink.github.io/index.html$' "${seo}/sitemap.txt"
+check_grep 'rel="canonical" href="https://kitchensink.github.io/first-article.html"' "${seo}/first-article.html"
+check_grep '"publisher":{"@id":"https://kitchensink.github.io/#organization","@type":"Organization","email":"hello@example.com","legalName":"Example Inc.","logo":"https://kitchensink.github.io/images/mark.svg","name":"Kitchen Sink Default Page","url":"https://kitchensink.github.io/"}' "${seo}/first-article.html"
+check_no_grep 'sameAs' "${seo}/first-article.html"
+check_no_grep '@graph' "${seo}/first-article.html"
+check_grep '"@graph":\[' "${seo}/index.html"
+check_grep '{"@id":"https://kitchensink.github.io/#website","@type":"WebSite","name":"Kitchen Sink Default Page","publisher":{"@id":"https://kitchensink.github.io/#organization"},"url":"https://kitchensink.github.io/"}' "${seo}/index.html"
+check_grep '"sameAs":\["https://github.com/example"\]' "${seo}/index.html"
+check_grep '"@type":"WebPage"' "${seo}/index.html"
+check_no_grep '"url":"https://kitchensink.github.io/index.html"' "${seo}/index.html"
+
 # 1a. The topics listing is the article whose layout is "topics", whatever its
 # file is named.
 renamed="${workdir}/renamed-topics"
