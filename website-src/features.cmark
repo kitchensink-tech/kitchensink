@@ -243,9 +243,12 @@ a `503`.
 
 With `multisite`, each site of the JSON configuration can carry its own
 optional `forwardAuth` field, so protected and public sites share one daemon.
-This feature is experimental and covers whole sites only: see [forward
+Path prefixes can be exempted from the check (`--forwardAuthExempt
+/api/oauth2/`, or the `exemptPrefixes` field), matched at segment boundaries,
+so that the auth service's own sign-in and callback routes can be proxied on
+the protected host. This feature is experimental: see [forward
 authentication](/forward-auth.html) for the details, a multisite example, a
-sketch with oauth2-proxy, and its known limits.
+Google Workspace recipe with oauth2-proxy, and its known limits.
 
 ### auto-reload
 

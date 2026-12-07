@@ -42,8 +42,8 @@ service, the way Traefik's ForwardAuth or nginx's `auth_request` do.
 
 ::: {.experimental}
 **Experimental.** Forward authentication is new. Its command-line flags, its
-JSON field and its behavior may still change, and it only protects whole sites
-(see [known limits](#known-limits)). Try it, and report what is missing on
+JSON field and its behavior may still change, and its only per-path rule is a
+list of exempt prefixes (see [known limits](#known-limits)). Try it, and report what is missing on
 [GitHub](https://github.com/kitchensink-tech/kitchensink/issues).
 :::
 
@@ -85,6 +85,27 @@ along. Redirects answered by the auth service are not followed. Then:
 The auth URL is checked once, at startup: one that does not parse stops the
 daemon.
 
+# Exempt paths
+
+Some paths can skip the check: the sign-in and callback routes of the auth
+service itself, typically, when they are proxied on the protected host (see
+[Google Workspace via oauth2-proxy](#google-workspace-via-oauth2-proxy)). A
+request under an exempt prefix is served (or proxied) without any subrequest.
+The response headers listed for the check (`X-Forwarded-User`, ...) are still
+dropped from it, so they cannot be forged on an exempt path either.
+
+Prefixes are matched against the decoded path, segment by segment:
+
+- `/api/oauth2/` and `/api/oauth2` mean the same thing: they exempt
+  `/api/oauth2`, `/api/oauth2/` and everything below, never
+  `/api/oauth2evil`.
+- A path with a `.` or `..` segment (`/api/oauth2/../secret.html`, also when
+  spelled `%2e%2e`), or with an encoded slash or backslash in a segment
+  (`/api%2Foauth2/...`), is never exempt: it goes through the check,
+  whatever the prefixes.
+- A prefix must start with `/`. `/` alone is refused at startup (it would turn
+  the check off), and so are prefixes with empty, `.` or `..` segments.
+
 # With serve
 
 Two flags of the `serve` command turn the check on:
@@ -92,11 +113,14 @@ Two flags of the `serve` command turn the check on:
 - `--forwardAuthUrl <url>`: the auth service, checked before every request.
 - `--forwardAuthHeader <name>`: a header copied from a `2xx` answer onto the
   request; repeat the flag for several headers.
+- `--forwardAuthExempt <prefix>`: a path prefix served without the check (see
+  [exempt paths](#exempt-paths)); repeat the flag for several prefixes. It
+  needs `--forwardAuthUrl`.
 
 `$ kitchen-sink serve --srcDir website-src --servMode SERVE --httpPort 7655 --forwardAuthUrl http://127.0.0.1:4180/oauth2/auth --forwardAuthHeader X-Forwarded-User`
 
-The check wraps everything the daemon answers, in `SERVE` and `DEV` modes
-alike, over HTTP and HTTPS: the pages, the `/api` proxy, the `/dev` routes,
+The check wraps everything the daemon answers (except exempt paths), in
+`SERVE` and `DEV` modes alike, over HTTP and HTTPS: the pages, the `/api` proxy, the `/dev` routes,
 and the `/status` and `/metrics` routes. The timeout is not settable from the
 command line: it is 10 seconds.
 
@@ -111,6 +135,8 @@ is not checked. Otherwise it is an object:
   from a `2xx` answer onto the request, like `--forwardAuthHeader`.
 - `timeoutSeconds` (optional, default `10`): how long to wait for the auth
   service.
+- `exemptPrefixes` (optional, default none): path prefixes served without the
+  check, like `--forwardAuthExempt` (see [exempt paths](#exempt-paths)).
 
 Every site has its own setting, so one daemon can serve public sites next to
 protected ones, each protected site with its own auth service. Below,
@@ -164,40 +190,81 @@ never checked (it serves nothing).
 
 # Pairing with oauth2-proxy
 
-This is a sketch, not a tested recipe: read it next to the [oauth2-proxy
+Read this next to the [oauth2-proxy
 documentation](https://oauth2-proxy.github.io/oauth2-proxy/), which is the
 authority on its flags.
 
 oauth2-proxy has two endpoints that fit:
 
-- `/oauth2/auth` answers `202` to a signed-in request and `401` otherwise.
-  Kitchen-Sink relays that `401` as is, so a browser shows a bare error
-  instead of a login page: this fits API clients better than people.
+- `<proxy-prefix>/auth` answers `202` to a signed-in request and `401`
+  otherwise. Kitchen-Sink relays that `401` as is, so a browser shows a bare
+  error instead of a login page: this fits API clients better than people.
 - With `--upstream=static://202` and `--reverse-proxy=true`, its root answers
   `202` to a signed-in request and starts the sign-in otherwise (with
   `--skip-provider-button`, straight as a redirect to the identity provider).
-  Kitchen-Sink relays that redirect, which is what a browser needs. This is the
-  `url` of `team.example.com` above. `--reverse-proxy=true` makes oauth2-proxy
-  read the `X-Forwarded-*` headers to know which page to come back to.
+  Kitchen-Sink relays that redirect, which is what a browser needs.
+  `--reverse-proxy=true` makes oauth2-proxy read the `X-Forwarded-*` headers
+  to know which page to come back to.
 
-Since every path of a protected site goes through the check, the sign-in
-callback of oauth2-proxy cannot live on that site: give oauth2-proxy a host of
-its own (say `auth.example.com`, reached however you like; for instance a
-multisite site with `"site": { "tag": "NoFiles" }` and
-`"api": { "tag": "SlashApiProxy", "contents": ["127.0.0.1", 4180] }` proxies
-everything to it), and share its cookie across the protected hosts. Roughly:
+oauth2-proxy's own routes (sign-in, callback, sign-out) must reach it without
+going through the check, or nobody could ever sign in. Kitchen-Sink only
+proxies paths under `/api`, so move those routes there with oauth2-proxy's
+`--proxy-prefix=/api/oauth2`, proxy `/api/oauth2` to oauth2-proxy, and exempt
+`/api/oauth2/` from the check. Everything then lives on the protected host:
+no separate auth host, no shared cookie domain.
+
+## Google Workspace via oauth2-proxy
+
+A team site that only accounts of a Google Workspace domain (here
+`example.com`) can read. In the Google Cloud console, create an OAuth client
+of type "Web application" with the authorized redirect URI
+`https://team.example.com/api/oauth2/callback`, then run oauth2-proxy next to
+Kitchen-Sink:
 
 ```
 oauth2-proxy \
   --http-address=127.0.0.1:4180 \
-  --provider=<your provider> --client-id=<id> --client-secret=<secret> \
-  --cookie-secret=<secret> --cookie-domain=.example.com \
-  --whitelist-domain=.example.com \
-  --redirect-url=https://auth.example.com/oauth2/callback \
+  --provider=google --client-id=<id> --client-secret=<secret> \
   --email-domain=example.com \
+  --cookie-secret=<32 random bytes, base64> --cookie-secure=true \
+  --proxy-prefix=/api/oauth2 \
+  --redirect-url=https://team.example.com/api/oauth2/callback \
   --reverse-proxy=true --upstream=static://202 --skip-provider-button \
   --set-xauthrequest=true
 ```
+
+`--email-domain` is what restricts access to the Workspace domain: any Google
+account can sign in with Google, only those with an `@example.com` address
+are let through. (oauth2-proxy can also restrict to Google groups, which needs
+a service account; see its Google provider documentation.)
+
+The multisite stanza of the site proxies `/api/oauth2` to oauth2-proxy
+unchanged, asks oauth2-proxy's root for the verdict, and exempts
+`/api/oauth2/`:
+
+```json
+{ "domain": "team.example.com", "extraDomains": []
+, "tls": [{ "sniDomains": null, "certificate": { "tag": "AcmeCertificate" } }]
+, "site": { "tag": "KitchenSinkDirectorySource"
+          , "contents": { "path": "/srv/team"
+                        , "metadata": { "title": "Team notes", "publishURL": "https://team.example.com" }
+                        , "execRoot": null } }
+, "api": { "tag": "SlashApiProxyList"
+         , "contents": [ { "security": "UsePlainText", "prefix": "/api/oauth2"
+                         , "rewrite": { "tag": "NoRewrite" }
+                         , "hostname": "127.0.0.1", "portnum": 4180 } ] }
+, "forwardAuth":
+    { "url": "http://127.0.0.1:4180/"
+    , "responseHeaders": ["X-Auth-Request-User", "X-Auth-Request-Email"]
+    , "exemptPrefixes": ["/api/oauth2/"]
+    }
+}
+```
+
+With `serve`, the same `api` object goes in the site's `kitchen-sink.json`,
+and the check is turned on with:
+
+`$ kitchen-sink serve --srcDir team-src --servMode SERVE --httpsPort 443 --acmeDomain team.example.com --acmeContact admin@example.com --acmeDirectory letsencrypt --forwardAuthUrl http://127.0.0.1:4180/ --forwardAuthHeader X-Auth-Request-Email --forwardAuthExempt /api/oauth2/`
 
 `--set-xauthrequest` asks oauth2-proxy for `X-Auth-Request-User` and
 `X-Auth-Request-Email` headers, which `responseHeaders` then copies onto the
@@ -206,11 +273,19 @@ Kitchen-Sink site are static, so those headers matter for the backends behind
 the [`/api` proxy](/features.html#server-mode), which receive the request with
 them.
 
+Serve the site over HTTPS (oauth2-proxy's cookie is `Secure`, and Google only
+accepts `https` redirect URIs other than `localhost`). The daemon tests run
+this layout with a stub in place of oauth2-proxy; it has not been run against
+Google itself here.
+
 # Known limits
 
-- **Whole site only.** There are no per-path rules: a site cannot keep a
-  public page, nor exempt a login callback, which is why oauth2-proxy needs a
-  host of its own above.
+- **Exempt prefixes are the only per-path rule.** A site can keep public
+  paths by exempting their prefixes, but there is no rule by method, header or
+  pattern, and an exempt path is never checked (not even to pass the user's
+  identity along when there is one).
+- **Only `/api` is proxied.** An auth service's routes must live under `/api`
+  to share the protected host, hence `--proxy-prefix=/api/oauth2` above.
 - **Operational routes are checked too, with serve.** `/status` and
   `/metrics` are behind the check, so a monitoring probe or a Prometheus
   scraper must pass it. With `multisite` it is the other way around: those

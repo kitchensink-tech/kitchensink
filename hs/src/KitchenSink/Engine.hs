@@ -7,6 +7,7 @@ module KitchenSink.Engine where
 
 import Options.Generic
 
+import Data.Maybe (isNothing)
 import Data.Text as Text
 import KitchenSink.Engine.Acme qualified as Acme
 import KitchenSink.Engine.Auth (hashPassword)
@@ -17,6 +18,9 @@ import KitchenSink.Engine.NewArticle qualified as NewArticle
 import KitchenSink.Engine.Produce qualified as Produce
 import KitchenSink.Engine.Serve qualified as Serve
 import KitchenSink.Prelude
+import System.Exit (exitFailure)
+import System.IO (hPutStrLn, stderr)
+import Prelude ((&&))
 
 data Action
     = Init
@@ -47,6 +51,7 @@ data Action
         , acmeStateDir :: Maybe FilePath <?> "where the ACME account key, keys and certificates are stored (default: ./acme-state)"
         , forwardAuthUrl :: Maybe Text <?> "auth service checked before serving every request (Traefik ForwardAuth / nginx auth_request style): 2xx serves, any other answer is relayed, unreachable gives a 503"
         , forwardAuthHeader :: [Text] <?> "header copied from a 2xx forward-auth answer onto the request, e.g. X-Forwarded-User (repeatable)"
+        , forwardAuthExempt :: [Text] <?> "path prefix served without the forward-auth call, matched at segment boundaries, e.g. /api/oauth2/ for oauth2-proxy's own routes (repeatable)"
         }
     | NewArticle
         { srcDir :: FilePath <?> "source directory"
@@ -83,9 +88,13 @@ defaultMain = do
         Produce a b c vars d ->
             let (a', b', c', d') = coerce (a, b, c, d)
              in Produce.run (Produce.Args a' b' c' (parseVars (coerce vars)) d')
-        Serve a b c d vars e f g h i acmeDoms contacts dir state authUrl authHeaders ->
+        Serve _ _ _ _ _ _ _ _ _ _ _ _ _ _ authUrl _ authExempt
+            | isNothing (unHelpful authUrl) && unHelpful authExempt /= [] -> do
+                hPutStrLn stderr "--forwardAuthExempt needs --forwardAuthUrl"
+                exitFailure
+        Serve a b c d vars e f g h i acmeDoms contacts dir state authUrl authHeaders authExempt ->
             let (a', b', c', d', e', f', g', h', i') = coerce (a, b, c, d, e, f, g, h, i)
-                fwdAuth = (\u -> ForwardAuthConfig u (Just (coerce authHeaders)) Nothing) <$> coerce authUrl
+                fwdAuth = (\u -> ForwardAuthConfig u (Just (coerce authHeaders)) Nothing (Just (coerce authExempt))) <$> coerce authUrl
              in Serve.run (Serve.Args a' b' c' d' (parseVars (coerce vars)) e' f' g' h' i' (coerce acmeDoms) (acmeOptions contacts dir state) fwdAuth)
         NewArticle a b c d ->
             let (a', b', c', d') = coerce (a, b, c, d)
