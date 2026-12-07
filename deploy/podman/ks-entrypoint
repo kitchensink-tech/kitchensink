@@ -175,16 +175,24 @@ pids+=($!)
 
 # --- 5. supervision ----------------------------------------------------------
 
+stopping=no
 stop() {
   for pid in "${pids[@]}"; do kill -TERM "${pid}" 2> /dev/null || true; done
 }
-trap 'log "stopping"; stop' TERM INT
+trap 'stopping=yes; log "stopping"; stop' TERM INT
 
 set +e
 wait -n "${pids[@]}"
 status=$?
 set -e
+if [ "${stopping}" = yes ]; then
+  wait
+  exit 0
+fi
+# Neither process is meant to exit: even a clean exit is a failure here, so
+# that Restart=on-failure (or --restart on-failure) brings the container back.
 log "a process exited (status ${status}), stopping the container"
 stop
 wait
+[ "${status}" -ne 0 ] || status=1
 exit "${status}"

@@ -55,7 +55,7 @@ COPY hs/kitchen-sink.cabal ./
 COPY hs/scaffolding ./scaffolding
 RUN printf 'packages: .\n' > cabal.project \
  && cabal update \
- && cabal build --only-dependencies exe:kitchen-sink
+ && cabal build --only-dependencies lib:kitchen-sink
 
 COPY hs/LICENSE hs/README.md hs/CHANGELOG.md ./
 COPY hs/src ./src

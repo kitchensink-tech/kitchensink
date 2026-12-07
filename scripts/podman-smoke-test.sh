@@ -3,11 +3,11 @@
 # Local smoke test of the kitchen-sink + oauth2-proxy image (deploy/podman):
 # builds it, scaffolds a site into a local git repository, and runs the
 # container twice against that repository on 127.0.0.1:
-#   1. KS_AUTH=none, KS_TLS=none: the site is cloned and served;
+#   1. KS_AUTH=none, KS_TLS=none: the site is cloned and served, and the
+#      refresh hook (ks-site-sync) serves a new commit without a restart;
 #   2. KS_AUTH=oauth2-proxy (a made-up Google client), KS_TLS=none: pages
 #      redirect to the sign-in, /api/oauth2/ reaches oauth2-proxy without the
-#      check, a forged X-Auth-Request-Email does not get through, and the
-#      refresh hook (ks-site-sync) picks up a new commit.
+#      check, and a forged X-Auth-Request-Email does not get through.
 # Nothing talks to Google or to an ACME server: the sign-in itself and the
 # ACME path are not exercised here.
 #
@@ -90,13 +90,16 @@ git -C "${site_repo}" -c user.name=smoke -c user.email=smoke@example.invalid com
 title="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["title"])' "${site_repo}/src/kitchen-sink.json")"
 ok "scaffolded and committed (title: ${title})"
 
-# Common container settings: the repository mounted read-only (its owner is
-# not the container's user, hence safe.directory), the site in src/.
+# Common container settings: the repository mounted read-only, the site in
+# src/. Its owner is not the container's user, so git needs a safe.directory
+# exception, which it only takes from a global (or system) configuration.
+printf '[safe]\n\tdirectory = *\n' > "${workdir}/gitconfig"
 common=(--detach
   -v "${site_repo}:/repo:ro,Z"
+  -v "${workdir}/gitconfig:/etc/smoke-gitconfig:ro,Z"
+  -e GIT_CONFIG_GLOBAL=/etc/smoke-gitconfig
   -e KS_GIT_REPO=file:///repo -e KS_GIT_REF=main -e KS_SITE_SUBDIR=src
-  -e KS_TLS=none
-  -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*')
+  -e KS_TLS=none)
 
 # 1. no authentication
 echo "== KS_AUTH=none"
@@ -111,6 +114,29 @@ if wait_up "${name}" "http://127.0.0.1:${port}/"; then
     ok "GET / -> 200 with the site title"
   else
     fail "GET / -> ${code}, title found: $(grep -cF "${title}" <<< "${body}" || true)"
+  fi
+
+  # the refresh hook: a new commit, ks-site-sync in the running container, and
+  # serve picks the change up by itself
+  marker="refreshed-by-podman-smoke-$$"
+  printf '\n%s\n' "${marker}" >> "${site_repo}/src/index.cmark"
+  git -C "${site_repo}" -c user.name=smoke -c user.email=smoke@example.invalid commit --quiet -am "refresh"
+  want="$(git -C "${site_repo}" rev-parse --short HEAD)"
+  if podman exec "${name}" ks-site-sync > /dev/null 2>&1 \
+     && [ "$(podman exec "${name}" git -C /srv/site rev-parse --short HEAD)" = "${want}" ]; then
+    ok "ks-site-sync moved the checkout to ${want}"
+  else
+    fail "ks-site-sync did not move the checkout to ${want}"
+  fi
+  served=no
+  for _ in $(seq 1 20); do
+    if curl -s --max-time 10 "http://127.0.0.1:${port}/" | grep -qF "${marker}"; then served=yes; break; fi
+    sleep 0.5
+  done
+  if [ "${served}" = yes ]; then
+    ok "the new commit is served without a restart"
+  else
+    fail "the new commit is not served after ks-site-sync"
   fi
 fi
 
@@ -164,16 +190,6 @@ if wait_up "${name}" "${base}/"; then
     ok "/api/oauth2evil is checked"
   else
     fail "/api/oauth2evil -> ${code}"
-  fi
-
-  # the refresh hook: a new commit, then ks-site-sync in the running container
-  git -C "${site_repo}" -c user.name=smoke -c user.email=smoke@example.invalid commit --quiet --allow-empty -m "refresh"
-  want="$(git -C "${site_repo}" rev-parse --short HEAD)"
-  if podman exec "${name}" ks-site-sync > /dev/null 2>&1 \
-     && [ "$(podman exec "${name}" git -C /srv/site rev-parse --short HEAD)" = "${want}" ]; then
-    ok "ks-site-sync moved the checkout to ${want}"
-  else
-    fail "ks-site-sync did not move the checkout to ${want}"
   fi
 fi
 
