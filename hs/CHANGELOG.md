@@ -1,3 +1,21 @@
+# Unreleased
+
+## Added
+
+- Forward-auth path exemptions: `serve --forwardAuthExempt <prefix>`
+  (repeatable, needs `--forwardAuthUrl`) and an optional `exemptPrefixes`
+  list in a multisite site's `forwardAuth` object. A request under an exempt
+  prefix skips the auth call (the copied response headers are still dropped
+  from it, so they cannot be forged). Prefixes match the decoded path at
+  segment boundaries (`/api/oauth2/` never exempts `/api/oauth2evil`); a path
+  with a `.`/`..` segment or an encoded slash or backslash is never exempt;
+  `/` is refused at startup. `ForwardAuthConfig` gains an `exemptPrefixes`
+  field; `KitchenSink.Engine.ForwardAuth` exports `parseExemptPrefix` and
+  `isExempt`. Existing configurations load unchanged.
+- Docs: a "Google Workspace via oauth2-proxy" recipe on the forward
+  authentication page (oauth2-proxy with `--proxy-prefix=/api/oauth2`,
+  proxied and exempted on the protected host).
+
 # 0.3.0.0
 
 A major version per the PVP: the library moves to new major versions of

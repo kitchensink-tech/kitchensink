@@ -21,15 +21,26 @@ service, ...), which decides.
 * An auth service that cannot be reached, or does not answer in time,
   fails closed with a 503: the content is never served.
 
-The check covers the whole site (every path the daemon answers). There is
-no per-path rule yet; 'ForwardAuthConfig' is a JSON object so that path
-prefixes can be added later without breaking configs.
+The check covers every path the daemon answers, except those under one of
+the 'exemptPrefixes' (e.g. @/api/oauth2/@, so that the auth service's own
+sign-in and callback routes can be proxied on the protected host). An exempt
+request skips the auth call; the headers named in 'responseHeaders' are still
+dropped from it, so they cannot be forged there either.
+
+Prefixes match the decoded path segment by segment: @/api/oauth2/@ (or
+@/api/oauth2@) exempts @/api/oauth2@ and everything below it, never
+@/api/oauth2evil@. A path with a @.@ or @..@ segment, or a segment holding an
+encoded slash or backslash, is never exempt: it is checked, whatever the
+prefix, so that a backend normalising the path cannot be reached around the
+check.
 -}
 module KitchenSink.Engine.ForwardAuth (
     ForwardAuthConfig (..),
     ForwardAuth,
     initForwardAuth,
     forwardAuthMiddleware,
+    parseExemptPrefix,
+    isExempt,
 ) where
 
 import Control.Exception (try)
@@ -46,7 +57,7 @@ import Network.HTTP.Types.Status (statusIsSuccessful)
 import Network.Wai qualified as Wai
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
-import Prelude ((*), (||))
+import Prelude ((&&), (*), (||))
 
 import KitchenSink.Prelude
 
@@ -58,6 +69,8 @@ data ForwardAuthConfig = ForwardAuthConfig
     -- ^ headers copied from a 2xx auth answer onto the request (absent: none)
     , timeoutSeconds :: Maybe Int
     -- ^ how long to wait for the auth service (absent: 'defaultTimeoutSeconds')
+    , exemptPrefixes :: Maybe [Text]
+    -- ^ path prefixes served without the auth call, e.g. @/api/oauth2/@ (absent: none)
     }
     deriving (Generic, Show, FromJSON, ToJSON)
 
@@ -68,6 +81,8 @@ defaultTimeoutSeconds = 10
 data ForwardAuth = ForwardAuth
     { baseRequest :: Http.Request
     , copied :: [HeaderName]
+    , exempt :: [[Text]]
+    -- ^ the exempt prefixes, as path segments
     , manager :: Http.Manager
     }
 
@@ -81,6 +96,7 @@ initForwardAuth mgr cfg =
             hPutStrLn stderr ("forward-auth: invalid auth URL: " <> Text.unpack cfg.url)
             exitFailure
         Just req -> do
+            exempt <- traverse checkPrefix (fromMaybe [] cfg.exemptPrefixes)
             let timeout = fromMaybe defaultTimeoutSeconds cfg.timeoutSeconds
             let base =
                     req
@@ -88,28 +104,61 @@ initForwardAuth mgr cfg =
                         , Http.redirectCount = 0
                         , Http.responseTimeout = Http.responseTimeoutMicro (timeout * 1000000)
                         }
-            pure $ ForwardAuth base (fmap headerName (fromMaybe [] cfg.responseHeaders)) mgr
+            pure $ ForwardAuth base (fmap headerName (fromMaybe [] cfg.responseHeaders)) exempt mgr
   where
+    checkPrefix :: Text -> IO [Text]
+    checkPrefix pfx =
+        case parseExemptPrefix pfx of
+            Left err -> do
+                hPutStrLn stderr ("forward-auth: invalid exempt prefix " <> show pfx <> ": " <> err)
+                exitFailure
+            Right segs -> pure segs
+
     headerName :: Text -> HeaderName
     headerName = fromString . Text.unpack
 
+{- | An exempt prefix as path segments: @/api/oauth2/@ and @/api/oauth2@ both
+give @["api", "oauth2"]@. Refused: a prefix not starting with @/@, the root
+(it would exempt the whole site), and empty, @.@ or @..@ segments.
+-}
+parseExemptPrefix :: Text -> Either String [Text]
+parseExemptPrefix pfx
+    | not ("/" `Text.isPrefixOf` pfx) = Left "must start with /"
+    | List.null segs = Left "exempting / would disable the check for the whole site"
+    | List.any (`List.elem` ["", ".", ".."]) segs = Left "empty, . and .. segments are not allowed"
+    | otherwise = Right segs
+  where
+    segs = List.dropWhileEnd Text.null (Text.splitOn "/" (Text.drop 1 pfx))
+
+{- | Whether decoded path segments (as in 'Wai.pathInfo') fall under one of
+the exempt prefixes; see the module header for the rules.
+-}
+isExempt :: [[Text]] -> [Text] -> Bool
+isExempt prefixes segs =
+    List.all safe segs && List.any (`List.isPrefixOf` segs) prefixes
+  where
+    safe s = s `List.notElem` [".", ".."] && not (Text.any (\c -> c == '/' || c == '\\') s)
+
 -- | Runs the check described in the module header before the application.
 forwardAuthMiddleware :: ForwardAuth -> Wai.Middleware
-forwardAuthMiddleware fa app req respond = do
-    result <- try @Http.HttpException (Http.httpLbs (authRequest fa req) fa.manager)
-    case result of
-        Left err -> do
-            hPutStrLn stderr ("forward-auth: auth service unreachable: " <> show err)
-            respond $ Wai.responseLBS status503 [("content-type", "text/plain; charset=utf-8")] "authentication service unavailable"
-        Right rsp
-            | statusIsSuccessful (Http.responseStatus rsp) ->
-                app (withCopiedHeaders fa.copied (Http.responseHeaders rsp) req) respond
-            | otherwise ->
-                respond $
-                    Wai.responseLBS
-                        (Http.responseStatus rsp)
-                        (relayedHeaders (Http.responseHeaders rsp))
-                        (Http.responseBody rsp)
+forwardAuthMiddleware fa app req respond
+    | isExempt fa.exempt (Wai.pathInfo req) =
+        app (withCopiedHeaders fa.copied [] req) respond
+    | otherwise = do
+        result <- try @Http.HttpException (Http.httpLbs (authRequest fa req) fa.manager)
+        case result of
+            Left err -> do
+                hPutStrLn stderr ("forward-auth: auth service unreachable: " <> show err)
+                respond $ Wai.responseLBS status503 [("content-type", "text/plain; charset=utf-8")] "authentication service unavailable"
+            Right rsp
+                | statusIsSuccessful (Http.responseStatus rsp) ->
+                    app (withCopiedHeaders fa.copied (Http.responseHeaders rsp) req) respond
+                | otherwise ->
+                    respond $
+                        Wai.responseLBS
+                            (Http.responseStatus rsp)
+                            (relayedHeaders (Http.responseHeaders rsp))
+                            (Http.responseBody rsp)
 
 authRequest :: ForwardAuth -> Wai.Request -> Http.Request
 authRequest fa req =

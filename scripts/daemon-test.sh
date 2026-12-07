@@ -279,7 +279,11 @@ fi
 # the cookie session=ok, and otherwise answers a 302 to a login page (with a
 # Set-Cookie and a body, which must reach the client as is). An auth URL on a
 # closed port must fail closed with a 503. Covered for serve (SERVE and DEV)
-# and for multisite (per-site forwardAuth field).
+# and for multisite (per-site forwardAuth field). The stub logs every check
+# it answers, and also plays oauth2-proxy's own routes under /api/oauth2/,
+# which are exempt from the check (--forwardAuthExempt / exemptPrefixes):
+# such a request must be served without an auth call, while /api/oauth2evil,
+# dot segments and encoded slashes must still be checked.
 echo "== forward-auth"
 auth=$(free_port)
 no_auth=$(free_port)
@@ -293,6 +297,15 @@ class Handler(BaseHTTPRequestHandler):
         uri = self.headers.get("X-Forwarded-Uri")
         if self.path == "/ready":
             self.send_response(204); self.end_headers(); return
+        if self.path.startswith("/api/oauth2/"):
+            body = ("oauth2 sign-in user=%s\n" % self.headers.get("X-Forwarded-User", "")).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        with open(sys.argv[2], "a") as log:
+            log.write("%s\n" % uri)
         if not method or not uri:
             self.send_response(400); self.end_headers(); return
         if "session=ok" in (self.headers.get("Cookie") or ""):
@@ -315,7 +328,9 @@ class Handler(BaseHTTPRequestHandler):
 
 HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
 EOF_STUB
-start auth-stub python3 "${workdir}/auth-stub.py" "${auth}"
+auth_log="${workdir}/auth-calls.log"
+touch "${auth_log}"
+start auth-stub python3 "${workdir}/auth-stub.py" "${auth}" "${auth_log}"
 wait_http auth-stub "http://127.0.0.1:${auth}/ready" || true
 
 # fa_check <label> <url> [curl args...]: the allow, deny-with-redirect cases
@@ -359,11 +374,66 @@ fa_down() {
   fi
 }
 
+# fa_exempt <label> <url> <proxied: yes|no> [curl args...]: /api/oauth2/ is
+# exempt, at segment boundaries only, and never for dot segments or encoded
+# slashes.
+probe=0
+fa_exempt() {
+  local label=$1 url=$2 proxied=$3
+  shift 3
+  local code path
+  probe=$((probe + 1))
+  code=$(curl -s -o "${workdir}/fa-body" -w '%{http_code}' --max-time 10 -H "X-Forwarded-User: mallory" \
+    "$@" "${url}/api/oauth2/start?probe=${probe}" || true)
+  sleep 0.2
+  if grep -q "probe=${probe}\$" "${auth_log}"; then
+    echo "  FAIL ${label}: exempt path went through the auth service"
+    failures=$((failures + 1))
+  elif [ "${proxied}" = "yes" ]; then
+    if [ "${code}" = "200" ] && [ "$(cat "${workdir}/fa-body")" = "oauth2 sign-in user=" ]; then
+      echo "  ok   ${label}: exempt path proxied without the auth call, forged X-Forwarded-User dropped"
+    else
+      echo "  FAIL ${label}: exempt path got ${code}: $(head -c 200 "${workdir}/fa-body")"
+      failures=$((failures + 1))
+    fi
+  elif [ "${code}" != "302" ] && [ "${code}" != "000" ]; then
+    echo "  ok   ${label}: exempt path served without the auth call (${code})"
+  else
+    echo "  FAIL ${label}: exempt path got ${code}"
+    failures=$((failures + 1))
+  fi
+  for path in "/api/oauth2evil" "/api/oauth2/../../index.html" "/api/oauth2/%2e%2e/%2e%2e/index.html" "/api%2Foauth2/start"; do
+    code=$(curl -s --path-as-is -o /dev/null -w '%{http_code}' --max-time 10 "$@" "${url}${path}" || true)
+    if [ "${code}" = "302" ]; then
+      echo "  ok   ${label}: ${path} is still checked"
+    else
+      echo "  FAIL ${label}: ${path} got ${code}, expected the auth service's 302"
+      failures=$((failures + 1))
+    fi
+  done
+}
+
 fa_http=$(free_port)
 start serve-fa "${KITCHEN_SINK}" serve --srcDir "${workdir}/alpha/src" --servMode SERVE \
-  --httpPort "${fa_http}" --forwardAuthUrl "http://127.0.0.1:${auth}/check" --forwardAuthHeader X-Forwarded-User
+  --httpPort "${fa_http}" --forwardAuthUrl "http://127.0.0.1:${auth}/check" --forwardAuthHeader X-Forwarded-User \
+  --forwardAuthExempt /api/oauth2/
 if wait_http serve-fa "http://127.0.0.1:${fa_http}/index.html"; then
   fa_check "serve SERVE" "http://127.0.0.1:${fa_http}"
+  fa_exempt "serve SERVE" "http://127.0.0.1:${fa_http}" no
+fi
+
+# exempting the root would turn the check off: refused at startup
+if timeout 30 "${KITCHEN_SINK}" serve --srcDir "${workdir}/alpha/src" --servMode SERVE \
+  --httpPort "$(free_port)" --forwardAuthUrl "http://127.0.0.1:${auth}/check" \
+  --forwardAuthExempt / > "${workdir}/serve-fa-root.log" 2>&1; then
+  echo "  FAIL serve SERVE: --forwardAuthExempt / was accepted"
+  failures=$((failures + 1))
+elif grep -q "invalid exempt prefix" "${workdir}/serve-fa-root.log"; then
+  echo "  ok   serve SERVE: --forwardAuthExempt / is refused at startup"
+else
+  echo "  FAIL serve SERVE: --forwardAuthExempt / did not fail with the expected message"
+  sed 's/^/    /' "${workdir}/serve-fa-root.log"
+  failures=$((failures + 1))
 fi
 
 fa_dev=$(free_port)
@@ -374,15 +444,20 @@ if wait_http dev-fa "http://127.0.0.1:${fa_dev}/index.html"; then
 fi
 
 with_auth() {
-  jq --arg u "$1" '.forwardAuth = { url: $u, responseHeaders: ["X-Forwarded-User"], timeoutSeconds: 5 }'
+  jq --arg u "$1" '.forwardAuth = { url: $u, responseHeaders: ["X-Forwarded-User"], timeoutSeconds: 5, exemptPrefixes: ["/api/oauth2/"] }'
 }
-jq -n --argjson a "$(site_stanza alpha '{"tag":"NoProxying"}' | with_auth "http://127.0.0.1:${auth}/check")" \
+oauth2_api=$(jq -n --argjson port "${auth}" \
+  '{ tag: "SlashApiProxyList"
+   , contents: [{ security: "UsePlainText", prefix: "/api/oauth2", rewrite: { tag: "NoRewrite" }
+                , hostname: "127.0.0.1", portnum: $port }] }')
+jq -n --argjson a "$(site_stanza alpha "${oauth2_api}" | with_auth "http://127.0.0.1:${auth}/check")" \
   --argjson b "$(site_stanza beta '{"tag":"NoProxying"}' | with_auth "http://127.0.0.1:${no_auth}/check")" \
   '{ services: [$a, $b], fallback: { tag: "FallbackWithOminousError" } }' > "${workdir}/sites-fa.json"
 ms_fa_http=$(free_port)
 start multisite-fa "${KITCHEN_SINK}" multisite --configFile "${workdir}/sites-fa.json" --httpPort "${ms_fa_http}"
 if wait_http multisite-fa "http://127.0.0.1:${ms_fa_http}/index.html"; then
   fa_check "multisite alpha.test" "http://127.0.0.1:${ms_fa_http}" -H "Host: alpha.test"
+  fa_exempt "multisite alpha.test" "http://127.0.0.1:${ms_fa_http}" yes -H "Host: alpha.test"
   fa_down "multisite beta.test" "http://127.0.0.1:${ms_fa_http}" -H "Host: beta.test"
   run_check --host unknown.test --mode fallback "http://127.0.0.1:${ms_fa_http}"
 fi
