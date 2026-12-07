@@ -6,12 +6,3 @@ with-compiler: ghc-9.10.3
 -- the Hackage release does not break on newer GHCs).
 package kitchen-sink
     flags: +werror +purescript-bridge
-
--- prodapi-core/web/proxy as released on Hackage still cap aeson < 2.3 (and
--- prodapi-proxy tls < 2.5). Their sources already allow aeson 2.3 and tls
--- 2.6; lift the caps here until the matching Hackage metadata revisions are
--- published, then drop this block.
-allow-newer:
-    prodapi-core:*
-  , prodapi-web:*
-  , prodapi-proxy:*
