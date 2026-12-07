@@ -1,0 +1,37 @@
+# A podman quadlet for the kitchen-sink + oauth2-proxy image (deploy/podman).
+#
+# Rootless: copy to ~/.config/containers/systemd/, the environment to
+# ~/.config/kitchen-sink/site.env (see env.example), create the secrets, then
+#   systemctl --user daemon-reload && systemctl --user start kitchen-sink-site
+# A rootless user may publish port 443 once
+#   sysctl net.ipv4.ip_unprivileged_port_start=443
+# is set on the host (or run it as a root quadlet in /etc/containers/systemd/).
+#
+# Secrets, once:
+#   podman secret create ks-git-token ./token            # or ks-git-ssh-key
+#   podman secret create ks-oauth2-client-secret ./client-secret
+#   openssl rand -hex 16 | tr -d '\n' | podman secret create ks-oauth2-cookie-secret -
+#
+# Restart the unit to pick up a new commit of the site.
+
+[Unit]
+Description=kitchen-sink site behind oauth2-proxy
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+Image=localhost/kitchen-sink-oauth2:latest
+ContainerName=kitchen-sink-site
+EnvironmentFile=%h/.config/kitchen-sink/site.env
+Secret=ks-git-token
+Secret=ks-oauth2-client-secret
+Secret=ks-oauth2-cookie-secret
+# TLS-ALPN-01: the ACME server connects to port 443 of KS_DOMAIN.
+PublishPort=443:8443
+Volume=kitchen-sink-acme:/var/lib/kitchen-sink/acme
+
+[Service]
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

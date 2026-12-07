@@ -11,6 +11,7 @@ hs/           Haskell sources (the whole tool: library + 2 executables)
 purs/         PureScript frontend widgets (graphexplorer, search-box, kitchen-sink-compat)
 scaffolding/  Templates + shell scripts to bootstrap a new site
 website-src/  Kitchen-Sink sources for the project website (doubles as a fixture)
+deploy/       Deployment recipes (podman/: kitchen-sink + oauth2-proxy image)
 scripts/      Dev helpers (smoke test, scaffold checks, JS bundling), run from a terminal
 ```
 
@@ -57,6 +58,7 @@ bash scaffolding/sourcedir.sh site-source  # scaffold a fresh source tree
 bash scripts/test-scaffold.sh              # scaffold + serve (manual check in a browser)
 bash scripts/smoke-test.sh                 # produce a fresh scaffold + website-src, check outputs
 bash scripts/daemon-test.sh                # serve SERVE/DEV + multisite (TLS/SNI, /api proxy) on local ports, HTTP checks
+bash scripts/podman-smoke-test.sh          # build the deploy/podman image, run it on a local site repo (with/without oauth2-proxy)
 bash scripts/build-js-components.sh        # rebuild purs widgets into website-src/*.js
 bash scripts/import-scaffold.sh            # copy website-src css/js back into scaffolding/
 ```

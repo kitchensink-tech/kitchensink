@@ -15,6 +15,12 @@
 - Docs: a "Google Workspace via oauth2-proxy" recipe on the forward
   authentication page (oauth2-proxy with `--proxy-prefix=/api/oauth2`,
   proxied and exempted on the protected host).
+- `deploy/podman/`: a podman image bundling `kitchen-sink` and a pinned
+  oauth2-proxy, configured from environment variables and secret files, that
+  clones a (private) GitHub site at start and serves it with `serve` behind
+  forward-auth and ACME (TLS-ALPN-01) certificates; a quadlet and a `podman
+  run` example, `scripts/podman-smoke-test.sh`, and a "team site in a podman
+  container" docs page. Built locally, not published.
 
 # 0.3.0.0
 

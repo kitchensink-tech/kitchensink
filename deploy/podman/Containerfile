@@ -1,0 +1,128 @@
+# kitchen-sink + oauth2-proxy: serves one kitchen-sink site, cloned from a
+# (private) git repository at start, behind oauth2-proxy (forward-auth), with
+# certificates from ACME (TLS-ALPN-01). See website-src/podman-image.cmark,
+# rendered at https://kitchensink-tech.github.io/podman-image.html.
+#
+# Build from the repository root (the context must be the root, not this
+# directory):
+#
+#   podman build -t localhost/kitchen-sink-oauth2 -f deploy/podman/Containerfile .
+#
+# Runtime configuration is environment variables plus secret files, see
+# deploy/podman/env.example and deploy/podman/ks-entrypoint.
+
+# ---------------------------------------------------------------------------
+# Stage 1: the kitchen-sink executable, built with the pinned GHC/cabal.
+FROM docker.io/library/debian:bookworm AS build
+
+ARG GHCUP_VERSION=0.2.6.2
+ARG GHCUP_SHA256_X86_64=9ed5da5449b48043a0d17e767c05d2ef585e25a639bb934329496c6d2fad9cf8
+ARG GHCUP_SHA256_AARCH64=65a5f05120288ee4f1a81d28825374b6af317456a351a586adfce90c6dc29e3b
+ARG GHC_VERSION=9.10.3
+ARG CABAL_VERSION=3.12.1.0
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      build-essential ca-certificates curl git libffi-dev libgmp-dev \
+      libncurses-dev pkg-config xz-utils zlib1g-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+ENV GHCUP_INSTALL_BASE_PREFIX=/opt \
+    PATH=/opt/.ghcup/bin:$PATH
+
+RUN set -eu; \
+    arch="$(uname -m)"; \
+    case "${arch}" in \
+      x86_64) sum="${GHCUP_SHA256_X86_64}" ;; \
+      aarch64) sum="${GHCUP_SHA256_AARCH64}" ;; \
+      *) echo "unsupported architecture: ${arch}" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /opt/.ghcup/bin; \
+    curl -fsSL -o /opt/.ghcup/bin/ghcup \
+      "https://downloads.haskell.org/~ghcup/${GHCUP_VERSION}/${arch}-linux-ghcup-${GHCUP_VERSION}"; \
+    echo "${sum}  /opt/.ghcup/bin/ghcup" | sha256sum -c -; \
+    chmod +x /opt/.ghcup/bin/ghcup; \
+    ghcup install ghc --set "${GHC_VERSION}"; \
+    ghcup install cabal --set "${CABAL_VERSION}"; \
+    ghcup gc --cache --tmpdirs
+
+WORKDIR /src/hs
+
+# Dependencies first, so that a source change does not rebuild them. The
+# repository's cabal.project turns -Werror and the purescript-bridge
+# executable on for development; the image uses a plain project instead.
+COPY hs/kitchen-sink.cabal ./
+COPY hs/scaffolding ./scaffolding
+RUN printf 'packages: .\n' > cabal.project \
+ && cabal update \
+ && cabal build --only-dependencies lib:kitchen-sink
+
+COPY hs/LICENSE hs/README.md hs/CHANGELOG.md ./
+COPY hs/src ./src
+COPY hs/app ./app
+COPY hs/toolbox-app ./toolbox-app
+RUN mkdir -p /out \
+ && cabal build exe:kitchen-sink \
+ && cp "$(cabal list-bin exe:kitchen-sink)" /out/kitchen-sink \
+ && strip /out/kitchen-sink
+
+# ---------------------------------------------------------------------------
+# Stage 2: a pinned oauth2-proxy release, checked against its sha256.
+FROM docker.io/library/debian:bookworm-slim AS oauth2-proxy
+
+ARG OAUTH2_PROXY_VERSION=v7.15.6
+ARG OAUTH2_PROXY_SHA256_AMD64=91b3e86d9c2de679a516e6696704e3fd1acf67e8b8f7be77b618f086f72fb1f0
+ARG OAUTH2_PROXY_SHA256_ARM64=3593e50daa517eaa8f8d0966b95786a61a4cdf491694dc9091b8cd32daa85d56
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN set -eu; \
+    case "$(uname -m)" in \
+      x86_64) arch=amd64; sum="${OAUTH2_PROXY_SHA256_AMD64}" ;; \
+      aarch64) arch=arm64; sum="${OAUTH2_PROXY_SHA256_ARM64}" ;; \
+      *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
+    esac; \
+    name="oauth2-proxy-${OAUTH2_PROXY_VERSION}.linux-${arch}"; \
+    curl -fsSL -o /tmp/o2p.tar.gz \
+      "https://github.com/oauth2-proxy/oauth2-proxy/releases/download/${OAUTH2_PROXY_VERSION}/${name}.tar.gz"; \
+    echo "${sum}  /tmp/o2p.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/o2p.tar.gz -C /tmp; \
+    install -m 0755 "/tmp/${name}/oauth2-proxy" /usr/local/bin/oauth2-proxy
+
+# ---------------------------------------------------------------------------
+# Stage 3: the runtime.
+FROM docker.io/library/debian:bookworm-slim
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates git graphviz jq libffi8 libgmp10 openssh-client tini \
+      zlib1g \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY --from=build /out/kitchen-sink /usr/local/bin/kitchen-sink
+COPY --from=oauth2-proxy /usr/local/bin/oauth2-proxy /usr/local/bin/oauth2-proxy
+COPY deploy/podman/ks-entrypoint deploy/podman/ks-site-sync /usr/local/bin/
+COPY deploy/podman/ks-git-askpass /usr/local/libexec/ks-git-askpass
+COPY deploy/podman/github_known_hosts /etc/kitchen-sink/github_known_hosts
+
+# An unprivileged user: it listens on 8443 (and 8080), the host publishes
+# 443 onto 8443 (TLS-ALPN-01 only needs the host's port 443 to reach it).
+RUN useradd --system --uid 1000 --user-group --home-dir /var/lib/kitchen-sink \
+      --shell /usr/sbin/nologin ks \
+ && mkdir -p /var/lib/kitchen-sink/acme /srv/site \
+ && chown -R ks:ks /var/lib/kitchen-sink /srv/site
+
+ENV LANG=C.UTF-8 \
+    KS_SITE_CHECKOUT=/srv/site \
+    KS_ACME_STATE_DIR=/var/lib/kitchen-sink/acme
+
+USER ks
+WORKDIR /var/lib/kitchen-sink
+# The ACME account key and certificates: keep them across restarts, or every
+# restart asks the ACME server for new certificates (and hits rate limits).
+VOLUME ["/var/lib/kitchen-sink/acme"]
+EXPOSE 8443 8080
+
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/ks-entrypoint"]
