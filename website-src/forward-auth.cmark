@@ -273,6 +273,10 @@ Kitchen-Sink site are static, so those headers matter for the backends behind
 the [`/api` proxy](/features.html#server-mode), which receive the request with
 them.
 
+The [podman image](/podman-image.html) of the repository packages this
+recipe: it clones a site from a private GitHub repository and runs both
+processes, configured from environment variables and secret files.
+
 Serve the site over HTTPS (oauth2-proxy's cookie is `Secure`, and Google only
 accepts `https` redirect URIs other than `localhost`). The daemon tests run
 this layout with a stub in place of oauth2-proxy; it has not been run against

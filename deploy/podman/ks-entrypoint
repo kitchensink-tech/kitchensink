@@ -1,0 +1,190 @@
+#!/bin/bash
+#
+# Entrypoint of the kitchen-sink + oauth2-proxy image (deploy/podman):
+#   1. clones the site (ks-site-sync);
+#   2. writes the kitchen-sink.json that `serve` reads: the site's own, with
+#      /api/oauth2 proxied to oauth2-proxy in front of its /api directives;
+#   3. starts oauth2-proxy on 127.0.0.1:4180, mounted at /api/oauth2;
+#   4. starts `kitchen-sink serve --servMode SERVE`, which asks oauth2-proxy
+#      before serving anything but /api/oauth2/, with ACME certificates;
+#   5. supervises both: when either exits, the other is stopped and the
+#      container exits with the first one's status.
+#
+# Configuration: environment variables, see deploy/podman/env.example.
+# Secrets are read from files (podman secrets mount them in /run/secrets).
+
+set -euo pipefail
+
+log() { echo "ks-entrypoint: $*" >&2; }
+die() { log "$*"; exit 64; }
+
+# Splits a comma- or space-separated list into the array named by $1.
+split_list() {
+  local -n out=$1
+  IFS=', ' read -r -a out <<< "${2:-}"
+}
+
+require_file() {
+  [ -r "$2" ] || die "$1: cannot read $2 (mount it, e.g. as a podman secret)"
+}
+
+# --- settings --------------------------------------------------------------
+
+domain="${KS_DOMAIN:-}"
+tls="${KS_TLS:-acme}"
+auth="${KS_AUTH:-oauth2-proxy}"
+checkout="${KS_SITE_CHECKOUT:-/srv/site}"
+subdir="${KS_SITE_SUBDIR:-.}"
+http_port="${KS_HTTP_PORT:-}"
+https_port="${KS_HTTPS_PORT:-8443}"
+run_dir="${KS_RUN_DIR:-/tmp/kitchen-sink}"
+o2p_port=4180
+
+case "${tls}" in
+  acme)
+    [ -n "${domain}" ] || die "KS_TLS=acme needs KS_DOMAIN (the public host name)"
+    [ -n "${KS_ACME_CONTACT:-}" ] || die "KS_TLS=acme needs KS_ACME_CONTACT (an email address)"
+    [ -n "${KS_ACME_DIRECTORY:-}" ] || die "KS_TLS=acme needs KS_ACME_DIRECTORY: letsencrypt-staging to try, then letsencrypt"
+    scheme=https
+    ;;
+  files)
+    require_file KS_TLS_CERT_FILE "${KS_TLS_CERT_FILE:-/run/secrets/ks-tls-cert}"
+    require_file KS_TLS_KEY_FILE "${KS_TLS_KEY_FILE:-/run/secrets/ks-tls-key}"
+    scheme=https
+    ;;
+  none)
+    # plain HTTP only: behind a proxy that terminates TLS, or a local test
+    http_port="${http_port:-8080}"
+    scheme=http
+    ;;
+  *) die "KS_TLS must be acme, files or none (got '${tls}')" ;;
+esac
+
+case "${auth}" in
+  oauth2-proxy)
+    [ -n "${KS_OAUTH2_CLIENT_ID:-}" ] || die "KS_AUTH=oauth2-proxy needs KS_OAUTH2_CLIENT_ID"
+    client_secret_file="${KS_OAUTH2_CLIENT_SECRET_FILE:-/run/secrets/ks-oauth2-client-secret}"
+    cookie_secret_file="${KS_OAUTH2_COOKIE_SECRET_FILE:-/run/secrets/ks-oauth2-cookie-secret}"
+    require_file KS_OAUTH2_CLIENT_SECRET_FILE "${client_secret_file}"
+    require_file KS_OAUTH2_COOKIE_SECRET_FILE "${cookie_secret_file}"
+    if [ -z "${KS_OAUTH2_EMAIL_DOMAINS:-}" ] && [ -z "${KS_OAUTH2_AUTHENTICATED_EMAILS_FILE:-}" ]; then
+      die "KS_AUTH=oauth2-proxy needs KS_OAUTH2_EMAIL_DOMAINS (e.g. example.com) or KS_OAUTH2_AUTHENTICATED_EMAILS_FILE: who may read the site"
+    fi
+    redirect_url="${KS_OAUTH2_REDIRECT_URL:-}"
+    if [ -z "${redirect_url}" ]; then
+      [ -n "${domain}" ] || die "KS_AUTH=oauth2-proxy needs KS_DOMAIN or KS_OAUTH2_REDIRECT_URL"
+      redirect_url="${scheme}://${domain}/api/oauth2/callback"
+    fi
+    ;;
+  none)
+    log "WARNING: KS_AUTH=none, the site is served to anyone who can reach it"
+    ;;
+  *) die "KS_AUTH must be oauth2-proxy or none (got '${auth}')" ;;
+esac
+
+# --- 1. the site -------------------------------------------------------------
+
+ks-site-sync
+
+src="${checkout}/${subdir}"
+[ -d "${src}" ] || die "KS_SITE_SUBDIR: ${subdir} is not a directory of the repository"
+
+# --- 2. kitchen-sink.json ------------------------------------------------------
+
+mkdir -p "${run_dir}"
+ks_json="${run_dir}/kitchen-sink.json"
+if [ -f "${src}/kitchen-sink.json" ]; then
+  cp "${src}/kitchen-sink.json" "${ks_json}"
+else
+  log "the site has no kitchen-sink.json, using an empty one"
+  echo '{"api": {"tag": "NoProxying"}}' > "${ks_json}"
+fi
+
+if [ "${auth}" = oauth2-proxy ]; then
+  # oauth2-proxy's own routes go first (the first matching prefix wins); a
+  # site-wide SlashApiProxy becomes the catch-all /api entry after it.
+  jq --argjson port "${o2p_port}" '
+    def o2p: { security: "UsePlainText", prefix: "/api/oauth2"
+             , rewrite: { tag: "NoRewrite" }
+             , hostname: "127.0.0.1", portnum: $port };
+    .api = ( (.api // { tag: "NoProxying" }) as $api
+           | if $api.tag == "SlashApiProxyList" then
+               { tag: "SlashApiProxyList", contents: ([o2p] + ($api.contents // [])) }
+             elif $api.tag == "SlashApiProxy" then
+               { tag: "SlashApiProxyList"
+               , contents: [ o2p
+                           , { security: "UsePlainText", prefix: "/api"
+                             , rewrite: { tag: "NoRewrite" }
+                             , hostname: $api.contents[0], portnum: $api.contents[1] } ] }
+             else
+               { tag: "SlashApiProxyList", contents: [o2p] }
+             end )
+  ' "${ks_json}" > "${ks_json}.new"
+  mv "${ks_json}.new" "${ks_json}"
+fi
+
+# --- 3./4. the processes -----------------------------------------------------
+
+ks_args=(serve --srcDir "${src}" --ksFile "${ks_json}" --servMode SERVE --outDir "${run_dir}/out")
+[ -z "${http_port}" ] || ks_args+=(--httpPort "${http_port}")
+case "${tls}" in
+  acme)
+    split_list domains "${domain} ${KS_ACME_EXTRA_DOMAINS:-}"
+    for d in "${domains[@]}"; do ks_args+=(--acmeDomain "${d}"); done
+    split_list contacts "${KS_ACME_CONTACT}"
+    for c in "${contacts[@]}"; do ks_args+=(--acmeContact "${c}"); done
+    ks_args+=(--acmeDirectory "${KS_ACME_DIRECTORY}" --acmeStateDir "${KS_ACME_STATE_DIR:-/var/lib/kitchen-sink/acme}" --httpsPort "${https_port}")
+    ;;
+  files)
+    ks_args+=(--tlsCertFile "${KS_TLS_CERT_FILE:-/run/secrets/ks-tls-cert}" --tlsKeyFile "${KS_TLS_KEY_FILE:-/run/secrets/ks-tls-key}" --httpsPort "${https_port}")
+    ;;
+esac
+
+pids=()
+if [ "${auth}" = oauth2-proxy ]; then
+  ks_args+=(--forwardAuthUrl "http://127.0.0.1:${o2p_port}/"
+            --forwardAuthHeader X-Auth-Request-User
+            --forwardAuthHeader X-Auth-Request-Email
+            --forwardAuthExempt /api/oauth2/)
+  o2p_args=(--http-address "127.0.0.1:${o2p_port}"
+            --provider "${KS_OAUTH2_PROVIDER:-google}"
+            --client-id "${KS_OAUTH2_CLIENT_ID}"
+            --client-secret-file "${client_secret_file}"
+            --cookie-secret-file "${cookie_secret_file}"
+            --cookie-secure="$([ "${scheme}" = https ] && echo true || echo false)"
+            --proxy-prefix /api/oauth2
+            --redirect-url "${redirect_url}"
+            --reverse-proxy=true
+            --trusted-proxy-ip 127.0.0.1/32
+            --upstream static://202
+            --skip-provider-button=true
+            --set-xauthrequest=true)
+  split_list email_domains "${KS_OAUTH2_EMAIL_DOMAINS:-}"
+  for d in "${email_domains[@]}"; do o2p_args+=(--email-domain "${d}"); done
+  [ -z "${KS_OAUTH2_AUTHENTICATED_EMAILS_FILE:-}" ] || o2p_args+=(--authenticated-emails-file "${KS_OAUTH2_AUTHENTICATED_EMAILS_FILE}")
+  # Any other oauth2-proxy option can be given as an OAUTH2_PROXY_* variable,
+  # which oauth2-proxy reads itself (e.g. OAUTH2_PROXY_GOOGLE_GROUPS).
+  log "starting oauth2-proxy on 127.0.0.1:${o2p_port} (redirect URL ${redirect_url})"
+  oauth2-proxy "${o2p_args[@]}" &
+  pids+=($!)
+fi
+
+log "starting kitchen-sink ${ks_args[*]}"
+kitchen-sink "${ks_args[@]}" &
+pids+=($!)
+
+# --- 5. supervision ----------------------------------------------------------
+
+stop() {
+  for pid in "${pids[@]}"; do kill -TERM "${pid}" 2> /dev/null || true; done
+}
+trap 'log "stopping"; stop' TERM INT
+
+set +e
+wait -n "${pids[@]}"
+status=$?
+set -e
+log "a process exited (status ${status}), stopping the container"
+stop
+wait
+exit "${status}"

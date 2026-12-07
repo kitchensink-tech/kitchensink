@@ -60,7 +60,7 @@ feature can be added and documented in a same commit.
 
 # testing
 
-There is no unit-test suite. Two scripts at the repository root check the
+There is no unit-test suite. Scripts at the repository root check the
 built binary instead:
 
 - `bash scripts/smoke-test.sh` runs `produce` on a freshly scaffolded site and
@@ -76,6 +76,11 @@ built binary instead:
   behind a stub [forward-auth](/forward-auth.html) service and checks the
   allowed, redirected and auth-down (503) cases, and the exempt paths (served
   without the auth call, at segment boundaries only). It needs `openssl`, `curl`, `jq` and `python3`.
+- `bash scripts/podman-smoke-test.sh` builds the [podman
+  image](/podman-image.html) (kitchen-sink + oauth2-proxy) and runs it on a
+  scaffolded site committed to a local git repository, with and without
+  oauth2-proxy (a made-up Google client: nothing leaves the machine). It needs
+  `podman`, `git`, `curl` and `python3`.
 
 The HTTP checks of `daemon-test.sh` live in `scripts/daemon-check.sh`, which
 only needs an address. Point it at a deployed daemon, for example a VM that a

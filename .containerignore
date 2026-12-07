@@ -1,0 +1,11 @@
+# Build context of deploy/podman/Containerfile (the repository root): only
+# hs/ sources and deploy/podman/ are copied, so keep the rest out of it.
+.git
+**/dist-newstyle
+**/.spago
+**/output
+**/node_modules
+website-www
+website-src
+purs
+docs

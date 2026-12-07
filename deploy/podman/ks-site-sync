@@ -1,0 +1,74 @@
+#!/bin/bash
+#
+# Brings the site checkout ($KS_SITE_CHECKOUT, default /srv/site) to the tip
+# of $KS_GIT_REF (a branch or a tag; the remote's default branch when empty)
+# of $KS_GIT_REPO, with a shallow clone the first time and a shallow fetch +
+# hard reset afterwards.
+#
+# ks-entrypoint runs it once before starting kitchen-sink. It is also the
+# refresh hook: running it again in a live container
+#   podman exec <container> ks-site-sync
+# updates the files in place, and `serve` picks the change up by itself (it
+# watches the source directory). The site's kitchen-sink.json is only read at
+# start, so a change to it needs a restart.
+#
+# Credentials come from files, never from the environment:
+#   KS_GIT_TOKEN_FILE   (default /run/secrets/ks-git-token): an HTTPS token,
+#                       e.g. a fine-grained GitHub token with read-only access
+#                       to the contents of that one repository.
+#   KS_GIT_SSH_KEY_FILE (default /run/secrets/ks-git-ssh-key): an SSH private
+#                       key, e.g. a read-only GitHub deploy key, for
+#                       git@github.com:... URLs. Host keys are checked against
+#                       KS_GIT_KNOWN_HOSTS_FILE (default: GitHub's, shipped in
+#                       the image).
+# A file that does not exist is simply not used (public repositories need
+# neither).
+
+set -euo pipefail
+
+log() { echo "ks-site-sync: $*" >&2; }
+die() { log "$*"; exit 1; }
+
+repo="${KS_GIT_REPO:-}"
+ref="${KS_GIT_REF:-}"
+checkout="${KS_SITE_CHECKOUT:-/srv/site}"
+token_file="${KS_GIT_TOKEN_FILE:-/run/secrets/ks-git-token}"
+ssh_key_file="${KS_GIT_SSH_KEY_FILE:-/run/secrets/ks-git-ssh-key}"
+known_hosts="${KS_GIT_KNOWN_HOSTS_FILE:-/etc/kitchen-sink/github_known_hosts}"
+
+[ -n "${repo}" ] || die "KS_GIT_REPO is not set (e.g. https://github.com/example/team-site.git)"
+case "${repo}" in
+  *://*@*) die "KS_GIT_REPO must not carry credentials; put a token in ${token_file} instead" ;;
+esac
+
+export GIT_TERMINAL_PROMPT=0
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "${tmp}"' EXIT
+
+if [ -r "${token_file}" ]; then
+  export KS_GIT_TOKEN_FILE="${token_file}"
+  export GIT_ASKPASS=/usr/local/libexec/ks-git-askpass
+  log "using the HTTPS token in ${token_file}"
+fi
+
+if [ -r "${ssh_key_file}" ]; then
+  # ssh refuses a key readable by others, and mounted secrets usually are:
+  # use a private copy.
+  (umask 077 && cp "${ssh_key_file}" "${tmp}/id")
+  export GIT_SSH_COMMAND="ssh -i ${tmp}/id -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${known_hosts}"
+  log "using the SSH key in ${ssh_key_file}"
+fi
+
+if [ -d "${checkout}/.git" ]; then
+  log "fetching ${ref:-the default branch} into ${checkout}"
+  git -C "${checkout}" fetch --quiet --depth 1 origin "${ref:-HEAD}"
+  git -C "${checkout}" reset --quiet --hard FETCH_HEAD
+  git -C "${checkout}" clean --quiet -ffdx
+else
+  [ -z "$(ls -A "${checkout}" 2> /dev/null)" ] || die "${checkout} is neither empty nor a git checkout"
+  log "cloning ${ref:-the default branch} into ${checkout}"
+  git clone --quiet --depth 1 --single-branch ${ref:+--branch "${ref}"} -- "${repo}" "${checkout}"
+fi
+
+log "at $(git -C "${checkout}" rev-parse --short HEAD)"

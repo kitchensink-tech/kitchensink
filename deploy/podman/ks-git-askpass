@@ -1,0 +1,9 @@
+#!/bin/sh
+# GIT_ASKPASS helper of ks-site-sync: answers git's HTTPS prompts from the
+# token file, so the token never appears in a URL, an argument list or the
+# environment. GitHub accepts any user name with a token as the password.
+case "$1" in
+  Username*) printf '%s\n' "${KS_GIT_USERNAME:-x-access-token}" ;;
+  Password*) tr -d '\r\n' < "${KS_GIT_TOKEN_FILE}"; printf '\n' ;;
+  *) exit 1 ;;
+esac
