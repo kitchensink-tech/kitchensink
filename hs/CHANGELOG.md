@@ -1,3 +1,14 @@
+# Unreleased
+
+## Added
+
+- Podman image: a periodic pull. With `KS_GIT_PULL_INTERVAL` set (e.g. `5m`),
+  the container reruns `ks-site-sync` on that period, as a supervised
+  process; `serve` picks the new files up by itself. `ks-site-sync` now logs
+  each update with the new commit (`updated <old> -> <new>: <subject>`),
+  keeps the checkout as it was when the fetch fails, and never runs twice at
+  once (a lock shared with the refresh hook).
+
 # 0.4.0.0
 
 A major version per the PVP: exposed records gain fields (`AcmeOptions`,

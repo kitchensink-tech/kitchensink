@@ -11,7 +11,11 @@
 # updates the files in place, and `serve` picks the change up by itself (it
 # watches the source directory). The site's kitchen-sink.json is only read at
 # start, so a change to it needs a restart. With a refresh token or a GitHub
-# webhook secret mounted, `serve`'s refresh hook runs it too (ks-entrypoint).
+# webhook secret mounted, `serve`'s refresh hook runs it too, and with
+# KS_GIT_PULL_INTERVAL set ks-entrypoint runs it periodically. Runs never
+# overlap: a second one waits for the first (a lock on KS_SITE_SYNC_LOCK,
+# default /tmp/ks-site-sync.lock). A failed fetch leaves the checkout as it
+# was, so the site keeps being served from the last good commit.
 #
 # Credentials come from files, never from the environment:
 #   KS_GIT_TOKEN_FILE   (default /run/secrets/ks-git-token): an HTTPS token,
@@ -44,6 +48,10 @@ esac
 
 export GIT_TERMINAL_PROMPT=0
 
+# One run at a time: the refresh hook and the periodic pull may fire together.
+exec 9> "${KS_SITE_SYNC_LOCK:-/tmp/ks-site-sync.lock}"
+flock 9
+
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT
 
@@ -62,14 +70,20 @@ if [ -r "${ssh_key_file}" ]; then
 fi
 
 if [ -d "${checkout}/.git" ]; then
-  log "fetching ${ref:-the default branch} into ${checkout}"
-  git -C "${checkout}" fetch --quiet --depth 1 origin "${ref:-HEAD}"
+  before="$(git -C "${checkout}" rev-parse --short HEAD)"
+  git -C "${checkout}" fetch --quiet --depth 1 origin "${ref:-HEAD}" \
+    || die "fetching ${ref:-the default branch} failed, still at ${before}"
   git -C "${checkout}" reset --quiet --hard FETCH_HEAD
   git -C "${checkout}" clean --quiet -ffdx
+  after="$(git -C "${checkout}" rev-parse --short HEAD)"
+  if [ "${before}" = "${after}" ]; then
+    log "${ref:-the default branch} at ${after}, unchanged"
+  else
+    log "updated ${before} -> ${after}: $(git -C "${checkout}" log -1 --format=%s HEAD)"
+  fi
 else
   [ -z "$(ls -A "${checkout}" 2> /dev/null)" ] || die "${checkout} is neither empty nor a git checkout"
   log "cloning ${ref:-the default branch} into ${checkout}"
   git clone --quiet --depth 1 --single-branch ${ref:+--branch "${ref}"} -- "${repo}" "${checkout}"
+  log "at $(git -C "${checkout}" rev-parse --short HEAD)"
 fi
-
-log "at $(git -C "${checkout}" rev-parse --short HEAD)"
