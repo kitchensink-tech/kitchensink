@@ -10,7 +10,9 @@
 #   5. supervises both: when either exits, the other is stopped and the
 #      container exits with the first one's status.
 # With a refresh token or a GitHub webhook secret mounted, `serve` also
-# answers a refresh hook that reruns ks-site-sync (see below).
+# answers a refresh hook that reruns ks-site-sync (see below). With
+# KS_GIT_PULL_INTERVAL set, ks-site-sync also reruns on that period (a third
+# supervised process).
 #
 # Configuration: environment variables, see deploy/podman/env.example.
 # Secrets are read from files (podman secrets mount them in /run/secrets).
@@ -41,6 +43,11 @@ http_port="${KS_HTTP_PORT:-}"
 https_port="${KS_HTTPS_PORT:-8443}"
 run_dir="${KS_RUN_DIR:-/tmp/kitchen-sink}"
 o2p_port=4180
+pull_interval="${KS_GIT_PULL_INTERVAL:-}"
+
+if [ -n "${pull_interval}" ] && ! [[ "${pull_interval}" =~ ^0*[1-9][0-9]*[smhd]?$ ]]; then
+  die "KS_GIT_PULL_INTERVAL must be a positive number of seconds, or a number followed by s, m, h or d; leave it empty to turn the periodic pull off (got '${pull_interval}')"
+fi
 
 case "${tls}" in
   acme)
@@ -191,6 +198,20 @@ fi
 log "starting kitchen-sink ${ks_args[*]}"
 kitchen-sink "${ks_args[@]}" &
 pids+=($!)
+
+# The periodic pull: ks-site-sync every KS_GIT_PULL_INTERVAL. `serve` picks
+# up the new files by itself (it watches the source directory); a failed run
+# leaves the checkout as it was and the loop goes on.
+if [ -n "${pull_interval}" ]; then
+  log "pulling ${KS_GIT_REF:-the default branch} every ${pull_interval}"
+  (
+    trap - TERM INT
+    while sleep "${pull_interval}"; do
+      ks-site-sync || log "periodic pull failed, still serving the previous checkout"
+    done
+  ) &
+  pids+=($!)
+fi
 
 # --- 5. supervision ----------------------------------------------------------
 

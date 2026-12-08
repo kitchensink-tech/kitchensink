@@ -132,7 +132,8 @@ daemon-reload` and `systemctl --user start kitchen-sink-site`.
 # Updating the site
 
 The site is cloned once, at start: restart the container to serve a new
-commit, or let a push refresh it ([below](#on-every-push)). The clone is done by the `ks-site-sync` script of the image, which
+commit, let a push refresh it ([below](#on-every-push)), or pull on a
+period ([below](#periodically)). The clone is done by the `ks-site-sync` script of the image, which
 fetches and resets the checkout when it exists; running it in a live
 container updates the files in place, and `serve` reloads the site by itself:
 
@@ -176,6 +177,21 @@ Outside the image, the hook is `serve`'s own: `--refreshCommand <shell
 command>` turns it on, with `--refreshTokenFile` and/or
 `--refreshGithubSecretFile`, and optionally `--refreshPath`,
 `--refreshGitRef` and `--refreshDebounce`.
+
+## Periodically
+
+Without a webhook (a repository that cannot reach the container, or as a
+safety net next to one), set `KS_GIT_PULL_INTERVAL`: the container runs
+`ks-site-sync` on that period, e.g. `KS_GIT_PULL_INTERVAL=5m` (a number of
+seconds, or a number followed by `s`, `m`, `h` or `d`; empty, the default,
+turns it off). Each pull is logged, with the new commit and its subject
+when the checkout moved:
+
+`ks-site-sync: updated 1a2b3c4 -> 5d6e7f8: Fix the team page`
+
+A failed fetch (the repository unreachable, a revoked token) leaves the
+checkout as it was, so the last good commit keeps being served, and the
+next period tries again. Pulls never overlap, also with the refresh hook.
 
 # Things to know
 

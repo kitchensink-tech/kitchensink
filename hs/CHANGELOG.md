@@ -33,6 +33,12 @@
   is mounted, so a push to the site's repository refreshes the served site.
   New module `KitchenSink.Engine.RefreshHook`; `Serve.Args` gains a
   `refreshHook` field.
+- Podman image: a periodic pull. With `KS_GIT_PULL_INTERVAL` set (e.g. `5m`),
+  the container reruns `ks-site-sync` on that period, as a supervised
+  process; `serve` picks the new files up by itself. `ks-site-sync` now logs
+  each update with the new commit (`updated <old> -> <new>: <subject>`),
+  keeps the checkout as it was when the fetch fails, and never runs twice at
+  once (a lock shared with the refresh hook).
 - Site-level structured data, from three optional `kitchen-sink.json` keys
   (a site without them builds exactly as before):
   - `canonicalRoot: true` makes the site index canonically the site root:
