@@ -4,7 +4,8 @@
 # `serve --servMode DEV` and `multisite` (two virtual hosts with their own TLS
 # certificates, SNI, a fallback, and an /api reverse proxy), then serve and
 # multisite with ACME certificates (stored, no ACME server), then serve and
-# multisite behind a stub forward-auth service, on local ports,
+# multisite behind a stub forward-auth service, then serve's refresh hook
+# (bearer token and signed GitHub deliveries), on local ports,
 # and runs scripts/daemon-check.sh against each of them. Where
 # scripts/smoke-test.sh looks at the files `produce` writes, this looks at what
 # the daemons answer over HTTP and HTTPS.
@@ -460,6 +461,98 @@ if wait_http multisite-fa "http://127.0.0.1:${ms_fa_http}/index.html"; then
   fa_exempt "multisite alpha.test" "http://127.0.0.1:${ms_fa_http}" yes -H "Host: alpha.test"
   fa_down "multisite beta.test" "http://127.0.0.1:${ms_fa_http}" -H "Host: beta.test"
   run_check --host unknown.test --mode fallback "http://127.0.0.1:${ms_fa_http}"
+fi
+
+# 6. the refresh hook: a POST authorized by a bearer token or a GitHub
+# signature runs --refreshCommand in the background (debounced). The command
+# appends a line to a file per run. Forward-auth points at a closed port, so
+# that the site itself answers 503: the hook must be answered before it.
+echo "== refresh hook"
+hook_secrets="${workdir}/hook"
+mkdir -p "${hook_secrets}"
+printf 'hook-token\n' > "${hook_secrets}/token"
+printf 'hook-secret\n' > "${hook_secrets}/github"
+runs="${workdir}/refresh-runs"
+: > "${runs}"
+hook_http=$(free_port)
+start serve-hook "${KITCHEN_SINK}" serve --srcDir "${workdir}/alpha/src" --servMode SERVE \
+  --httpPort "${hook_http}" --forwardAuthUrl "http://127.0.0.1:${no_auth}/check" \
+  --refreshCommand "echo run >> '${runs}'" --refreshTokenFile "${hook_secrets}/token" \
+  --refreshGithubSecretFile "${hook_secrets}/github" --refreshGitRef main --refreshDebounce 1
+hook_url="http://127.0.0.1:${hook_http}/_kitchen-sink/refresh"
+
+# hook_expect <label> <expected code> [curl args...]
+hook_expect() {
+  local label=$1 expected=$2
+  shift 2
+  local code
+  code=$(curl -s -o "${workdir}/hook-body" -w '%{http_code}' --max-time 10 "$@" "${hook_url}" || true)
+  if [ "${code}" = "${expected}" ]; then
+    echo "  ok   ${label} (${code})"
+  else
+    echo "  FAIL ${label}: got ${code}, expected ${expected}: $(head -c 200 "${workdir}/hook-body")"
+    failures=$((failures + 1))
+  fi
+}
+
+# github <label> <expected code> <event> <ref> [secret]: a signed delivery
+github() {
+  local label=$1 expected=$2 event=$3 ref=$4 secret=${5:-hook-secret}
+  local payload="${workdir}/hook-payload.json" sig
+  jq -n --arg ref "${ref}" '{ ref: $ref, deleted: false, repository: { default_branch: "main" } }' > "${payload}"
+  sig=$(openssl dgst -sha256 -hmac "${secret}" < "${payload}" | sed 's/^.* //')
+  hook_expect "${label}" "${expected}" -X POST -H "Content-Type: application/json" \
+    -H "X-GitHub-Event: ${event}" -H "X-Hub-Signature-256: sha256=${sig}" --data-binary "@${payload}"
+}
+
+# runs_are <label> <n>: the command ran n times so far (after the debounce)
+runs_are() {
+  sleep 2.5
+  local n
+  n=$(wc -l < "${runs}")
+  if [ "${n}" -eq "$2" ]; then
+    echo "  ok   $1: ${n} run(s)"
+  else
+    echo "  FAIL $1: ${n} run(s), expected $2"
+    failures=$((failures + 1))
+  fi
+}
+
+if wait_http serve-hook "http://127.0.0.1:${hook_http}/index.html"; then
+  hook_expect "GET is refused" 405
+  hook_expect "POST without credentials is refused" 401 -X POST
+  hook_expect "POST with a wrong token is refused" 401 -X POST -H "Authorization: Bearer nope"
+  github "GitHub push with a wrong signature is refused" 401 push refs/heads/main wrong-secret
+  runs_are "refused requests" 0
+  for _ in 1 2 3; do
+    hook_expect "POST with the token is accepted" 202 -X POST -H "Authorization: Bearer hook-token"
+  done
+  runs_are "three triggers within the debounce window" 1
+  github "GitHub ping" 200 ping refs/heads/main
+  github "GitHub push to another branch is ignored" 202 push refs/heads/other
+  runs_are "ping and a push to another branch" 1
+  github "GitHub push to the watched branch" 202 push refs/heads/main
+  runs_are "a push to the watched branch" 2
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "http://127.0.0.1:${hook_http}/index.html" || true)
+  if [ "${code}" = "503" ]; then
+    echo "  ok   the rest of the site still goes through forward-auth (503)"
+  else
+    echo "  FAIL the site answered ${code} with forward-auth down"
+    failures=$((failures + 1))
+  fi
+fi
+
+# --refresh* options without --refreshCommand are refused at startup
+if timeout 30 "${KITCHEN_SINK}" serve --srcDir "${workdir}/alpha/src" --servMode SERVE \
+  --httpPort "$(free_port)" --refreshTokenFile "${hook_secrets}/token" > "${workdir}/hook-nocmd.log" 2>&1; then
+  echo "  FAIL --refreshTokenFile without --refreshCommand was accepted"
+  failures=$((failures + 1))
+elif grep -q "need --refreshCommand" "${workdir}/hook-nocmd.log"; then
+  echo "  ok   --refreshTokenFile without --refreshCommand is refused"
+else
+  echo "  FAIL --refreshTokenFile without --refreshCommand: unexpected output"
+  sed 's/^/    /' "${workdir}/hook-nocmd.log"
+  failures=$((failures + 1))
 fi
 
 if [ "${failures}" -ne 0 ]; then

@@ -9,6 +9,8 @@
 #      before serving anything but /api/oauth2/, with ACME certificates;
 #   5. supervises both: when either exits, the other is stopped and the
 #      container exits with the first one's status.
+# With a refresh token or a GitHub webhook secret mounted, `serve` also
+# answers a refresh hook that reruns ks-site-sync (see below).
 #
 # Configuration: environment variables, see deploy/podman/env.example.
 # Secrets are read from files (podman secrets mount them in /run/secrets).
@@ -139,6 +141,23 @@ case "${tls}" in
     ks_args+=(--tlsCertFile "${KS_TLS_CERT_FILE:-/run/secrets/ks-tls-cert}" --tlsKeyFile "${KS_TLS_KEY_FILE:-/run/secrets/ks-tls-key}" --httpsPort "${https_port}")
     ;;
 esac
+
+# The refresh hook: on when a bearer token or a GitHub webhook secret is
+# mounted. A POST on KS_REFRESH_PATH carrying either reruns ks-site-sync (a
+# GitHub push only when it is to KS_GIT_REF, or to the default branch). It is
+# answered before forward-auth, with its own secrets.
+refresh_token_file="${KS_REFRESH_TOKEN_FILE:-/run/secrets/ks-refresh-token}"
+github_secret_file="${KS_GITHUB_WEBHOOK_SECRET_FILE:-/run/secrets/ks-github-webhook-secret}"
+refresh_args=()
+[ ! -r "${refresh_token_file}" ] || refresh_args+=(--refreshTokenFile "${refresh_token_file}")
+[ ! -r "${github_secret_file}" ] || refresh_args+=(--refreshGithubSecretFile "${github_secret_file}")
+if [ "${#refresh_args[@]}" -gt 0 ]; then
+  refresh_path="${KS_REFRESH_PATH:-/_kitchen-sink/refresh}"
+  ks_args+=(--refreshCommand ks-site-sync --refreshPath "${refresh_path}" "${refresh_args[@]}")
+  [ -z "${KS_GIT_REF:-}" ] || ks_args+=(--refreshGitRef "${KS_GIT_REF}")
+  [ -z "${KS_REFRESH_DEBOUNCE:-}" ] || ks_args+=(--refreshDebounce "${KS_REFRESH_DEBOUNCE}")
+  log "refresh hook on ${refresh_path}"
+fi
 
 pids=()
 if [ "${auth}" = oauth2-proxy ]; then

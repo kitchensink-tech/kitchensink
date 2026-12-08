@@ -89,6 +89,7 @@ library
                  , KitchenSink.Engine.Api
                  , KitchenSink.Engine.Diagnostics
                  , KitchenSink.Engine.ForwardAuth
+                 , KitchenSink.Engine.RefreshHook
                  , KitchenSink.Engine.Config
                  , KitchenSink.Engine.Counters
                  , KitchenSink.Engine.Handlers
