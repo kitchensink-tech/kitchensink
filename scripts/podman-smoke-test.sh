@@ -7,7 +7,9 @@
 #      refresh hook (ks-site-sync) serves a new commit without a restart;
 #   2. KS_AUTH=oauth2-proxy (a made-up Google client), KS_TLS=none: pages
 #      redirect to the sign-in, /api/oauth2/ reaches oauth2-proxy without the
-#      check, and a forged X-Auth-Request-Email does not get through.
+#      check, and a forged X-Auth-Request-Email does not get through;
+#   3. KS_AUTH=none with KS_GIT_PULL_INTERVAL: a new commit is pulled and
+#      served by itself, and a failed fetch keeps serving the old checkout.
 # Nothing talks to Google or to an ACME server: the sign-in itself and the
 # ACME path are not exercised here.
 #
@@ -222,6 +224,58 @@ if wait_up "${name}" "${base}/"; then
   else
     fail "a signed GitHub push -> ${code}, checkout moved: ${moved}"
   fi
+fi
+
+# 3. the periodic pull
+echo "== KS_GIT_PULL_INTERVAL"
+code=0
+podman run --rm "${common[@]:1}" -e KS_AUTH=none -e KS_GIT_PULL_INTERVAL=0 "${image}" > /dev/null 2>&1 || code=$?
+if [ "${code}" = 64 ]; then
+  ok "KS_GIT_PULL_INTERVAL=0 is refused at start"
+else
+  fail "KS_GIT_PULL_INTERVAL=0 -> exit ${code}, want 64"
+fi
+port=$(free_port)
+name="ks-smoke-pull-$$"
+containers+=("${name}")
+podman run --name "${name}" "${common[@]}" -e KS_AUTH=none -e KS_GIT_PULL_INTERVAL=1 \
+  -p "127.0.0.1:${port}:8080" "${image}" > /dev/null
+if wait_up "${name}" "http://127.0.0.1:${port}/"; then
+  marker="pulled-by-podman-smoke-$$"
+  printf '\n%s\n' "${marker}" >> "${site_repo}/src/index.cmark"
+  git -C "${site_repo}" -c user.name=smoke -c user.email=smoke@example.invalid commit --quiet -am "periodic"
+  want="$(git -C "${site_repo}" rev-parse --short HEAD)"
+  served=no
+  logged=no
+  for _ in $(seq 1 40); do
+    [ "${served}" = yes ] || ! curl -s --max-time 10 "http://127.0.0.1:${port}/" | grep -qF "${marker}" || served=yes
+    [ "${logged}" = yes ] || ! grep -qF -- "-> ${want}: periodic" <<< "$(podman logs "${name}" 2>&1)" || logged=yes
+    if [ "${served}" = yes ] && [ "${logged}" = yes ]; then break; fi
+    sleep 0.5
+  done
+  if [ "${served}" = yes ] && [ "${logged}" = yes ]; then
+    ok "the new commit ${want} is pulled, logged and served by itself"
+  else
+    fail "the new commit ${want}: served ${served}, logged ${logged}, log lines:"
+    podman logs "${name}" 2>&1 | grep ks-site-sync | tail -n 5 | sed 's/^/    /'
+  fi
+
+  # the repository goes away: the fetch fails, the old checkout is still served
+  mv "${site_repo}/.git" "${site_repo}/.git.away"
+  failed=no
+  for _ in $(seq 1 20); do
+    if grep -qF "failed, still at ${want}" <<< "$(podman logs "${name}" 2>&1)"; then failed=yes; break; fi
+    sleep 0.5
+  done
+  sleep 1
+  running="$(podman inspect -f '{{.State.Running}}' "${name}" 2> /dev/null || true)"
+  if [ "${failed}" = yes ] && [ "${running}" = true ] \
+     && curl -s --max-time 10 "http://127.0.0.1:${port}/" | grep -qF "${marker}"; then
+    ok "a failed fetch is logged and ${want} is still served"
+  else
+    fail "a failed fetch: logged ${failed}, running ${running}"
+  fi
+  mv "${site_repo}/.git.away" "${site_repo}/.git"
 fi
 
 if [ "${failures}" -ne 0 ]; then
