@@ -21,6 +21,18 @@
   forward-auth and ACME (TLS-ALPN-01) certificates; a quadlet and a `podman
   run` example, `scripts/podman-smoke-test.sh`, and a "team site in a podman
   container" docs page. Built locally, not published.
+- A refresh hook for `serve`: `--refreshCommand <shell command>` with
+  `--refreshTokenFile` and/or `--refreshGithubSecretFile` (optionally
+  `--refreshPath`, default `/_kitchen-sink/refresh`, `--refreshGitRef`,
+  `--refreshDebounce`). A `POST` there authorized by a bearer token, or a
+  GitHub webhook delivery signed with the secret (`X-Hub-Signature-256`; only a
+  `push` to the watched ref, by default the repository's default branch,
+  triggers), runs the command in the background, debounced and never
+  overlapping. It is answered before forward-auth. The podman image turns it
+  on with `ks-site-sync` when `ks-github-webhook-secret` or `ks-refresh-token`
+  is mounted, so a push to the site's repository refreshes the served site.
+  New module `KitchenSink.Engine.RefreshHook`; `Serve.Args` gains a
+  `refreshHook` field.
 - Site-level structured data, from three optional `kitchen-sink.json` keys
   (a site without them builds exactly as before):
   - `canonicalRoot: true` makes the site index canonically the site root:

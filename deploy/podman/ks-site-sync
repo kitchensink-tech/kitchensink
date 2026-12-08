@@ -10,7 +10,8 @@
 #   podman exec <container> ks-site-sync
 # updates the files in place, and `serve` picks the change up by itself (it
 # watches the source directory). The site's kitchen-sink.json is only read at
-# start, so a change to it needs a restart.
+# start, so a change to it needs a restart. With a refresh token or a GitHub
+# webhook secret mounted, `serve`'s refresh hook runs it too (ks-entrypoint).
 #
 # Credentials come from files, never from the environment:
 #   KS_GIT_TOKEN_FILE   (default /run/secrets/ks-git-token): an HTTPS token,

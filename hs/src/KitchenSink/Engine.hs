@@ -7,7 +7,7 @@ module KitchenSink.Engine where
 
 import Options.Generic
 
-import Data.Maybe (isNothing)
+import Data.Maybe (isJust, isNothing)
 import Data.Text as Text
 import KitchenSink.Engine.Acme qualified as Acme
 import KitchenSink.Engine.Auth (hashPassword)
@@ -16,11 +16,12 @@ import KitchenSink.Engine.Init qualified as Init
 import KitchenSink.Engine.MultiSite qualified as MultiSite
 import KitchenSink.Engine.NewArticle qualified as NewArticle
 import KitchenSink.Engine.Produce qualified as Produce
+import KitchenSink.Engine.RefreshHook (RefreshHookConfig (..))
 import KitchenSink.Engine.Serve qualified as Serve
 import KitchenSink.Prelude
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
-import Prelude ((&&))
+import Prelude ((&&), (||))
 
 data Action
     = Init
@@ -52,6 +53,12 @@ data Action
         , forwardAuthUrl :: Maybe Text <?> "auth service checked before serving every request (Traefik ForwardAuth / nginx auth_request style): 2xx serves, any other answer is relayed, unreachable gives a 503"
         , forwardAuthHeader :: [Text] <?> "header copied from a 2xx forward-auth answer onto the request, e.g. X-Forwarded-User (repeatable)"
         , forwardAuthExempt :: [Text] <?> "path prefix served without the forward-auth call, matched at segment boundaries, e.g. /api/oauth2/ for oauth2-proxy's own routes (repeatable)"
+        , refreshCommand :: Maybe Text <?> "shell command a POST on the refresh hook runs in the background (debounced, never overlapping), e.g. one that pulls the site's repository; turns the hook on"
+        , refreshPath :: Maybe Text <?> "path of the refresh hook (default /_kitchen-sink/refresh); answered before forward-auth"
+        , refreshTokenFile :: Maybe FilePath <?> "file holding a bearer token that authorizes a refresh (Authorization: Bearer <token>)"
+        , refreshGithubSecretFile :: Maybe FilePath <?> "file holding a GitHub webhook secret: a push signed with it (X-Hub-Signature-256) to the watched ref triggers a refresh"
+        , refreshGitRef :: Maybe Text <?> "branch, tag or refs/... name whose GitHub pushes trigger a refresh (default: the repository's default branch)"
+        , refreshDebounce :: Maybe Int <?> "seconds between a trigger and the refresh, triggers in between coalesce (default 2)"
         }
     | NewArticle
         { srcDir :: FilePath <?> "source directory"
@@ -88,14 +95,20 @@ defaultMain = do
         Produce a b c vars d ->
             let (a', b', c', d') = coerce (a, b, c, d)
              in Produce.run (Produce.Args a' b' c' (parseVars (coerce vars)) d')
-        Serve _ _ _ _ _ _ _ _ _ _ _ _ _ _ authUrl _ authExempt
+        Serve _ _ _ _ _ _ _ _ _ _ _ _ _ _ authUrl _ authExempt _ _ _ _ _ _
             | isNothing (unHelpful authUrl) && unHelpful authExempt /= [] -> do
                 hPutStrLn stderr "--forwardAuthExempt needs --forwardAuthUrl"
                 exitFailure
-        Serve a b c d vars e f g h i acmeDoms contacts dir state authUrl authHeaders authExempt ->
+        Serve _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ rCmd rPath rTok rGh rRef rDeb
+            | isNothing (unHelpful rCmd)
+                && (isJust (unHelpful rPath) || isJust (unHelpful rTok) || isJust (unHelpful rGh) || isJust (unHelpful rRef) || isJust (unHelpful rDeb)) -> do
+                hPutStrLn stderr "the --refresh* options need --refreshCommand"
+                exitFailure
+        Serve a b c d vars e f g h i acmeDoms contacts dir state authUrl authHeaders authExempt rCmd rPath rTok rGh rRef rDeb ->
             let (a', b', c', d', e', f', g', h', i') = coerce (a, b, c, d, e, f, g, h, i)
                 fwdAuth = (\u -> ForwardAuthConfig u (Just (coerce authHeaders)) Nothing (Just (coerce authExempt))) <$> coerce authUrl
-             in Serve.run (Serve.Args a' b' c' d' (parseVars (coerce vars)) e' f' g' h' i' (coerce acmeDoms) (acmeOptions contacts dir state) fwdAuth)
+                refresh = (\command -> RefreshHookConfig command(coerce rPath) (coerce rTok) (coerce rGh) (coerce rRef) (coerce rDeb)) <$> coerce rCmd
+             in Serve.run (Serve.Args a' b' c' d' (parseVars (coerce vars)) e' f' g' h' i' (coerce acmeDoms) (acmeOptions contacts dir state) fwdAuth refresh)
         NewArticle a b c d ->
             let (a', b', c', d') = coerce (a, b, c, d)
              in NewArticle.run (NewArticle.Args a' b' c' d')

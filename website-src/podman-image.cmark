@@ -132,7 +132,7 @@ daemon-reload` and `systemctl --user start kitchen-sink-site`.
 # Updating the site
 
 The site is cloned once, at start: restart the container to serve a new
-commit. The clone is done by the `ks-site-sync` script of the image, which
+commit, or let a push refresh it ([below](#on-every-push)). The clone is done by the `ks-site-sync` script of the image, which
 fetches and resets the checkout when it exists; running it in a live
 container updates the files in place, and `serve` reloads the site by itself:
 
@@ -140,6 +140,42 @@ container updates the files in place, and `serve` reloads the site by itself:
 
 The site's `kitchen-sink.json` is only read at start, so a change to it still
 needs a restart.
+
+## On every push
+
+The container can run `ks-site-sync` itself when the repository receives a
+push. Mount a GitHub webhook secret, a bearer token, or both, and `serve`
+answers a refresh hook at `/_kitchen-sink/refresh` (`KS_REFRESH_PATH`):
+
+- **A GitHub webhook.** Create the secret, pass it to the container
+  (`--secret ks-github-webhook-secret`, or the commented `Secret=` line of the
+  quadlet), and add a webhook to the repository: payload URL
+  `https://<KS_DOMAIN>/_kitchen-sink/refresh`, content type
+  `application/json`, the same secret, "Just the push event". GitHub signs each
+  delivery (`X-Hub-Signature-256`); only a push to `KS_GIT_REF` (or to the
+  default branch when it is empty) refreshes, a `ping` is answered, anything
+  else is acknowledged and ignored.
+- **A bearer token** (`ks-refresh-token`), for a caller that received the push
+  itself, e.g. a deployment tool:
+  `curl -X POST -H "Authorization: Bearer $(cat token)" https://<KS_DOMAIN>/_kitchen-sink/refresh`.
+  Any authorized call refreshes.
+
+```
+openssl rand -hex 32 | tr -d '\n' | podman secret create ks-github-webhook-secret -
+openssl rand -hex 32 | tr -d '\n' | podman secret create ks-refresh-token -
+```
+
+The hook is checked before the sign-in, with its own secrets, so GitHub can
+reach it on a protected site; any other request on that path, or without a
+valid signature or token, is refused. The answer comes at once and the pull
+runs in the background, two seconds later (`KS_REFRESH_DEBOUNCE`): the
+triggers that arrive in between give one pull, and pulls never overlap.
+`podman logs` shows each pull and its outcome.
+
+Outside the image, the hook is `serve`'s own: `--refreshCommand <shell
+command>` turns it on, with `--refreshTokenFile` and/or
+`--refreshGithubSecretFile`, and optionally `--refreshPath`,
+`--refreshGitRef` and `--refreshDebounce`.
 
 # Things to know
 

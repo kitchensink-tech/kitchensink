@@ -25,7 +25,7 @@ import Prod.Tracer
 import Servant
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
-import Prelude (Read, error, (&&), (||))
+import Prelude (Read, error, id, (&&), (||))
 
 import KitchenSink.Core.Assembler (Assembler)
 import KitchenSink.Engine.Acme (AcmeOptions, acmeTlsSettings, runAcme, setupAcmeOrExit)
@@ -35,6 +35,7 @@ import KitchenSink.Engine.Diagnostics (reportDiagnostics)
 import KitchenSink.Engine.Dynamic (dynamicMiddleware, dynamicOptionsFromConfig)
 import KitchenSink.Engine.ForwardAuth (ForwardAuthConfig, forwardAuthMiddleware, initForwardAuth)
 import KitchenSink.Engine.Handlers
+import KitchenSink.Engine.RefreshHook (RefreshHookConfig, initRefreshHook, refreshHookMiddleware, runRefreshWorker)
 import KitchenSink.Engine.Runtime
 import KitchenSink.Engine.SiteBuilder (produceTarget)
 import KitchenSink.Engine.SiteConfig
@@ -68,6 +69,8 @@ data Args
     , acmeOptions :: AcmeOptions
     , forwardAuth :: Maybe ForwardAuthConfig
     -- ^ when set, every request is checked against this auth service first
+    , refreshHook :: Maybe RefreshHookConfig
+    -- ^ when set, a POST on the hook's path runs its command (e.g. a git pull)
     }
 
 run :: Args -> IO ()
@@ -81,6 +84,7 @@ run cmd = do
         Just cfg -> do
             mgr <- newTlsManager
             Just <$> initForwardAuth mgr cfg
+    refresh <- traverse initRefreshHook cmd.refreshHook
     let srcPath = cmd.srcDir
     let kitchensinkFilePath = kitshenSinkJsonFilePath cmd.srcDir cmd.ksFile
     serveMetadata <- loadServeModeExtraData kitchensinkFilePath
@@ -108,7 +112,12 @@ run cmd = do
         DEV -> runDev ksconfig devengine srcPath
         SERVE -> runServe ksconfig prodengine srcPath
 
-    let webapp = RequestLogger.logStdoutDev (maybe kswebapp (\fa -> forwardAuthMiddleware fa kswebapp) fwdAuth)
+    -- the refresh hook authenticates its own callers (a token, a GitHub
+    -- signature), so it is answered before forward-auth
+    let webapp =
+            RequestLogger.logStdoutDev $
+                maybe id refreshHookMiddleware refresh $
+                    maybe id forwardAuthMiddleware fwdAuth kswebapp
     let httpWarp = Warp.run <$> cmd.httpPort <*> pure webapp
     -- with ACME, the HTTPS server defaults to port 443: the only one the
     -- ACME server connects to for tls-alpn-01 challenges
@@ -117,12 +126,14 @@ run cmd = do
     let tlsWarpSettings = fmap (\port -> Warp.setPort port Warp.defaultSettings) httpsPort
     let httpsWarp = WarpTLS.runTLS <$> tlsSettings <*> tlsWarpSettings <*> pure webapp
     let renewer = fmap runAcme acme
+    let refresher = fmap runRefreshWorker refresh
 
     let program =
-            (,,)
+            (,,,)
                 <$> Concurrently (mio httpWarp)
                 <*> Concurrently (mio httpsWarp)
                 <*> Concurrently (mio renewer)
+                <*> Concurrently (mio refresher)
     void $ runConcurrently program
   where
     fileTlsSettings :: Maybe WarpTLS.TLSSettings

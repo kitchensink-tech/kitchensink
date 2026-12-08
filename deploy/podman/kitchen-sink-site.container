@@ -12,7 +12,10 @@
 #   podman secret create ks-oauth2-client-secret ./client-secret
 #   openssl rand -hex 16 | tr -d '\n' | podman secret create ks-oauth2-cookie-secret -
 #
-# Restart the unit to pick up a new commit of the site.
+# Restart the unit to pick up a new commit of the site, or refresh it on every
+# push with a GitHub webhook (see website-src/podman-image.cmark):
+#   openssl rand -hex 32 | tr -d '\n' | podman secret create ks-github-webhook-secret -
+# and uncomment the Secret= line below.
 
 [Unit]
 Description=kitchen-sink site behind oauth2-proxy
@@ -26,6 +29,7 @@ EnvironmentFile=%h/.config/kitchen-sink/site.env
 Secret=ks-git-token
 Secret=ks-oauth2-client-secret
 Secret=ks-oauth2-cookie-secret
+# Secret=ks-github-webhook-secret
 # TLS-ALPN-01: the ACME server connects to port 443 of KS_DOMAIN.
 PublishPort=443:8443
 Volume=kitchen-sink-acme:/var/lib/kitchen-sink/acme

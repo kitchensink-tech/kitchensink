@@ -146,6 +146,7 @@ secrets="${workdir}/secrets"
 mkdir -p "${secrets}"
 printf 'not-a-real-secret' > "${secrets}/client-secret"
 printf '%s' "0123456789abcdef0123456789abcdef" > "${secrets}/cookie-secret"
+printf 'smoke-webhook-secret\n' > "${secrets}/github-webhook-secret"
 chmod 644 "${secrets}"/*
 port=$(free_port)
 base="http://127.0.0.1:${port}"
@@ -158,6 +159,8 @@ podman run --name "${name}" "${common[@]}" -p "127.0.0.1:${port}:8080" \
   -e KS_OAUTH2_REDIRECT_URL="${base}/api/oauth2/callback" \
   -v "${secrets}/client-secret:/run/secrets/ks-oauth2-client-secret:ro,Z" \
   -v "${secrets}/cookie-secret:/run/secrets/ks-oauth2-cookie-secret:ro,Z" \
+  -v "${secrets}/github-webhook-secret:/run/secrets/ks-github-webhook-secret:ro,Z" \
+  -e KS_REFRESH_DEBOUNCE=0 \
   "${image}" > /dev/null
 if wait_up "${name}" "${base}/"; then
   # oauth2-proxy may come up a moment after kitchen-sink (503 until then)
@@ -190,6 +193,34 @@ if wait_up "${name}" "${base}/"; then
     ok "/api/oauth2evil is checked"
   else
     fail "/api/oauth2evil -> ${code}"
+  fi
+
+  # the refresh hook, as GitHub calls it: a signed push to main, past the
+  # sign-in, reruns ks-site-sync; an unsigned one is refused
+  hook="${base}/_kitchen-sink/refresh"
+  printf '\nwebhook-%s\n' "$$" >> "${site_repo}/src/index.cmark"
+  git -C "${site_repo}" -c user.name=smoke -c user.email=smoke@example.invalid commit --quiet -am "webhook"
+  want="$(git -C "${site_repo}" rev-parse --short HEAD)"
+  payload='{"ref":"refs/heads/main","deleted":false,"repository":{"default_branch":"main"}}'
+  sig="$(python3 -c 'import hmac,hashlib,sys; print(hmac.new(sys.argv[1].encode(), sys.argv[2].encode(), hashlib.sha256).hexdigest())' smoke-webhook-secret "${payload}")"
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -X POST -H 'X-GitHub-Event: push' \
+    -H 'Content-Type: application/json' --data-binary "${payload}" "${hook}")"
+  if [ "${code}" = 401 ]; then
+    ok "an unsigned push to the refresh hook is refused"
+  else
+    fail "an unsigned push to the refresh hook -> ${code}"
+  fi
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -X POST -H 'X-GitHub-Event: push' \
+    -H "X-Hub-Signature-256: sha256=${sig}" -H 'Content-Type: application/json' --data-binary "${payload}" "${hook}")"
+  moved=no
+  for _ in $(seq 1 30); do
+    if [ "$(podman exec "${name}" git -C /srv/site rev-parse --short HEAD)" = "${want}" ]; then moved=yes; break; fi
+    sleep 0.5
+  done
+  if [ "${code}" = 202 ] && [ "${moved}" = yes ]; then
+    ok "a signed GitHub push -> 202, the checkout moved to ${want}"
+  else
+    fail "a signed GitHub push -> ${code}, checkout moved: ${moved}"
   fi
 fi
 
