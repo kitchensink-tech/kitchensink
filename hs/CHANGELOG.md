@@ -2,6 +2,14 @@
 
 ## Added
 
+- ACME HTTP-01 challenges alongside TLS-ALPN-01: `serve` and `multisite` take
+  `--acmeChallenge tls-alpn-01|http-01` (default `tls-alpn-01`, so existing
+  deployments are unchanged). With `http-01` the HTTP server answers
+  `/.well-known/acme-challenge/<token>` before forward-auth, the refresh hook
+  and site routing, and the HTTP port defaults to 80. `AcmeOptions` gains a
+  `challengeType` field; `KitchenSink.Engine.Acme` exports `AcmeChallenge`,
+  `parseAcmeChallenge`, `acmeChallengeName`, `acmeChallenge` and
+  `acmeHttp01Middleware`.
 - Forward-auth path exemptions: `serve --forwardAuthExempt <prefix>`
   (repeatable, needs `--forwardAuthUrl`) and an optional `exemptPrefixes`
   list in a multisite site's `forwardAuth` object. A request under an exempt

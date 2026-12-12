@@ -48,7 +48,7 @@ Flags are derived by `optparse-generic` from the `Action` record fields in `Kitc
 
 `--var name=value` injects variables available to tramaj sections.
 
-`serve` also takes ACME flags (`--acmeDomain`, `--acmeContact`, `--acmeDirectory`, `--acmeStateDir`; TLS-ALPN-01, `Engine.Acme`) and forward-auth flags (`--forwardAuthUrl`, `--forwardAuthHeader`; `Engine.ForwardAuth`). `multisite` takes the ACME account flags and per-stanza `AcmeCertificate` / `forwardAuth` fields instead.
+`serve` also takes ACME flags (`--acmeDomain`, `--acmeContact`, `--acmeDirectory`, `--acmeStateDir`, `--acmeChallenge tls-alpn-01|http-01`; TLS-ALPN-01 by default, HTTP-01 answered by the HTTP server on port 80, `Engine.Acme`) and forward-auth flags (`--forwardAuthUrl`, `--forwardAuthHeader`; `Engine.ForwardAuth`). `multisite` takes the ACME account flags (including `--acmeChallenge`) and per-stanza `AcmeCertificate` / `forwardAuth` fields instead.
 
 Rebuilding the site the project serves as its own docs, from the repo root:
 
