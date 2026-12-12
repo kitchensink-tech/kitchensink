@@ -182,10 +182,13 @@ If you specify neither HTTP nor HTTPS the binary will load and exit immediately.
 
 Instead of certificate files, Kitchen-Sink can obtain its certificates from an
 ACME server such as [Let's Encrypt](https://letsencrypt.org/), keep them on
-disk and renew them before they expire, in the spirit of Caddy. It uses
-TLS-ALPN-01 challenges (RFC 8737): the ACME server validates a domain by
-connecting to port 443 of that domain, and the HTTPS server answers the
-challenge itself, so no port 80 is needed. This is built on the
+disk and renew them before they expire, in the spirit of Caddy. By default
+it uses TLS-ALPN-01 challenges (RFC 8737): the ACME server validates a domain
+by connecting to port 443 of that domain, and the HTTPS server answers the
+challenge itself, so no port 80 is needed. HTTP-01 challenges (RFC 8555) are
+available too, with `--acmeChallenge http-01`: the ACME server then fetches
+`http://<domain>/.well-known/acme-challenge/<token>` on port 80, and the HTTP
+server answers it. This is built on the
 [acme-not-a-joke](https://lucasdicioccio.github.io/acme-not-a-joke/)
 libraries.
 
@@ -207,14 +210,24 @@ libraries.
   `<domain>/key.pem` and `<domain>/certificate.pem` are kept (default:
   `./acme-state`). Keep it across restarts: a stored certificate is served
   right away and only renewed when two thirds of its validity have elapsed.
+- `--acmeChallenge` picks the challenge type: `tls-alpn-01` (the default) or
+  `http-01`. Use `http-01` when port 443 is behind something that does not
+  pass the `acme-tls/1` protocol through (e.g. a TLS-terminating load
+  balancer) but port 80 reaches Kitchen-Sink. With `http-01`, the HTTP port
+  defaults to 80, the only one the ACME server fetches challenges from: use
+  `--httpPort` only when something forwards port 80 to another port. The
+  challenge requests are answered before forward-auth, the refresh hook and
+  every site's routing; any other request on HTTP is served as usual.
 
 Until the first certificate is obtained, TLS handshakes for that name fail.
 A failure to get a certificate does not stop the daemon: it is logged and
 retried later, with an increasing delay. The machine must be reachable from
-the Internet on port 443 under each domain name.
+the Internet under each domain name on port 443 (`tls-alpn-01`) or port 80
+(`http-01`).
 
-The `multisite` command takes `--acmeContact`, `--acmeDirectory` and
-`--acmeStateDir` too, and a TLS stanza of its JSON configuration asks for ACME
+The `multisite` command takes `--acmeContact`, `--acmeDirectory`,
+`--acmeStateDir` and `--acmeChallenge` too (the challenge type applies to
+every ACME domain of the daemon), and a TLS stanza of its JSON configuration asks for ACME
 certificates with an `AcmeCertificate` source, for its `sniDomains` (or the
 site's `domain` when they are `null`):
 

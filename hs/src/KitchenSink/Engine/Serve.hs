@@ -28,7 +28,7 @@ import System.IO (hPutStrLn, stderr)
 import Prelude (Read, error, id, (&&), (||))
 
 import KitchenSink.Core.Assembler (Assembler)
-import KitchenSink.Engine.Acme (AcmeOptions, acmeTlsSettings, runAcme, setupAcmeOrExit)
+import KitchenSink.Engine.Acme (AcmeChallenge (..), AcmeOptions, acmeChallenge, acmeHttp01Middleware, acmeTlsSettings, runAcme, setupAcmeOrExit)
 import KitchenSink.Engine.Api
 import KitchenSink.Engine.Config
 import KitchenSink.Engine.Diagnostics (reportDiagnostics)
@@ -65,7 +65,7 @@ data Args
     , tlsCertFile :: Maybe FilePath
     , dynamic :: Bool
     , acmeDomains :: [Text]
-    -- ^ when non-empty, certificates for these domains come from ACME (tls-alpn-01)
+    -- ^ when non-empty, certificates for these domains come from ACME (tls-alpn-01 or http-01)
     , acmeOptions :: AcmeOptions
     , forwardAuth :: Maybe ForwardAuthConfig
     -- ^ when set, every request is checked against this auth service first
@@ -113,12 +113,18 @@ run cmd = do
         SERVE -> runServe ksconfig prodengine srcPath
 
     -- the refresh hook authenticates its own callers (a token, a GitHub
-    -- signature), so it is answered before forward-auth
+    -- signature), so it is answered before forward-auth; so are the ACME
+    -- server's http-01 requests, which carry no credentials at all
     let webapp =
             RequestLogger.logStdoutDev $
-                maybe id refreshHookMiddleware refresh $
-                    maybe id forwardAuthMiddleware fwdAuth kswebapp
-    let httpWarp = Warp.run <$> cmd.httpPort <*> pure webapp
+                maybe id acmeHttp01Middleware acme $
+                    maybe id refreshHookMiddleware refresh $
+                        maybe id forwardAuthMiddleware fwdAuth kswebapp
+    -- with ACME http-01 challenges, the HTTP server defaults to port 80: the
+    -- only one the ACME server fetches the challenges from
+    let usesHttp01 = fmap acmeChallenge acme == Just Http01
+    let httpPort = cmd.httpPort <|> (if usesHttp01 then Just 80 else Nothing)
+    let httpWarp = Warp.run <$> httpPort <*> pure webapp
     -- with ACME, the HTTPS server defaults to port 443: the only one the
     -- ACME server connects to for tls-alpn-01 challenges
     let httpsPort = cmd.httpsPort <|> fmap (const 443) acme

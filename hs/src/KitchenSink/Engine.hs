@@ -46,10 +46,11 @@ data Action
         , tlsKeyFile :: Maybe FilePath <?> "tls-private-key"
         , tlsCertFile :: Maybe FilePath <?> "tls-certificate"
         , dynamic :: Bool <?> "opt-in to request-time dynamic pages (SQLPage-style routes/sql-datasets), see kitchen-sink.json's datasources"
-        , acmeDomain :: [Text] <?> "domain to obtain an ACME certificate for with tls-alpn-01 challenges (repeatable; HTTPS then defaults to port 443)"
+        , acmeDomain :: [Text] <?> "domain to obtain an ACME certificate for, see --acmeChallenge (repeatable; HTTPS then defaults to port 443)"
         , acmeContact :: [Text] <?> "contact of the ACME account, e.g. certmaster@example.com (repeatable)"
         , acmeDirectory :: Maybe Text <?> "ACME server: letsencrypt | letsencrypt-staging | directory URL (required with ACME certificates)"
         , acmeStateDir :: Maybe FilePath <?> "where the ACME account key, keys and certificates are stored (default: ./acme-state)"
+        , acmeChallenge :: Maybe Text <?> "ACME challenge type: tls-alpn-01 (default; answered on HTTPS port 443) | http-01 (answered on HTTP port 80, then the HTTP port's default)"
         , forwardAuthUrl :: Maybe Text <?> "auth service checked before serving every request (Traefik ForwardAuth / nginx auth_request style): 2xx serves, any other answer is relayed, unreachable gives a 503"
         , forwardAuthHeader :: [Text] <?> "header copied from a 2xx forward-auth answer onto the request, e.g. X-Forwarded-User (repeatable)"
         , forwardAuthExempt :: [Text] <?> "path prefix served without the forward-auth call, matched at segment boundaries, e.g. /api/oauth2/ for oauth2-proxy's own routes (repeatable)"
@@ -77,6 +78,7 @@ data Action
         , acmeContact :: [Text] <?> "contact of the ACME account, e.g. certmaster@example.com (repeatable)"
         , acmeDirectory :: Maybe Text <?> "ACME server: letsencrypt | letsencrypt-staging | directory URL (required with ACME certificates)"
         , acmeStateDir :: Maybe FilePath <?> "where the ACME account key, keys and certificates are stored (default: ./acme-state)"
+        , acmeChallenge :: Maybe Text <?> "ACME challenge type: tls-alpn-01 (default; answered on HTTPS port 443) | http-01 (answered on HTTP port 80, then the HTTP port's default)"
         }
     | HashPassword
         { password :: Text <?> "plaintext password to hash for kitchen-sink.json's auth.provider.users[].passwordHash (see KitchenSink.Engine.Auth)"
@@ -95,31 +97,31 @@ defaultMain = do
         Produce a b c vars d ->
             let (a', b', c', d') = coerce (a, b, c, d)
              in Produce.run (Produce.Args a' b' c' (parseVars (coerce vars)) d')
-        Serve _ _ _ _ _ _ _ _ _ _ _ _ _ _ authUrl _ authExempt _ _ _ _ _ _
+        Serve _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ authUrl _ authExempt _ _ _ _ _ _
             | isNothing (unHelpful authUrl) && unHelpful authExempt /= [] -> do
                 hPutStrLn stderr "--forwardAuthExempt needs --forwardAuthUrl"
                 exitFailure
-        Serve _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ rCmd rPath rTok rGh rRef rDeb
+        Serve _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ rCmd rPath rTok rGh rRef rDeb
             | isNothing (unHelpful rCmd)
                 && (isJust (unHelpful rPath) || isJust (unHelpful rTok) || isJust (unHelpful rGh) || isJust (unHelpful rRef) || isJust (unHelpful rDeb)) -> do
                 hPutStrLn stderr "the --refresh* options need --refreshCommand"
                 exitFailure
-        Serve a b c d vars e f g h i acmeDoms contacts dir state authUrl authHeaders authExempt rCmd rPath rTok rGh rRef rDeb ->
+        Serve a b c d vars e f g h i acmeDoms contacts dir state chal authUrl authHeaders authExempt rCmd rPath rTok rGh rRef rDeb ->
             let (a', b', c', d', e', f', g', h', i') = coerce (a, b, c, d, e, f, g, h, i)
                 fwdAuth = (\u -> ForwardAuthConfig u (Just (coerce authHeaders)) Nothing (Just (coerce authExempt))) <$> coerce authUrl
                 refresh = (\command -> RefreshHookConfig command(coerce rPath) (coerce rTok) (coerce rGh) (coerce rRef) (coerce rDeb)) <$> coerce rCmd
-             in Serve.run (Serve.Args a' b' c' d' (parseVars (coerce vars)) e' f' g' h' i' (coerce acmeDoms) (acmeOptions contacts dir state) fwdAuth refresh)
+             in Serve.run (Serve.Args a' b' c' d' (parseVars (coerce vars)) e' f' g' h' i' (coerce acmeDoms) (acmeOptions contacts dir state chal) fwdAuth refresh)
         NewArticle a b c d ->
             let (a', b', c', d') = coerce (a, b, c, d)
              in NewArticle.run (NewArticle.Args a' b' c' d')
-        MultiSite a vars b c d e f contacts dir state ->
+        MultiSite a vars b c d e f contacts dir state chal ->
             let (a', b', c', d', e', f') = coerce (a, b, c, d, e, f)
-             in MultiSite.run (MultiSite.Args a' (parseVars (coerce vars)) b' c' d' e' f' (acmeOptions contacts dir state))
+             in MultiSite.run (MultiSite.Args a' (parseVars (coerce vars)) b' c' d' e' f' (acmeOptions contacts dir state chal))
         HashPassword a -> do
             hashed <- hashPassword (coerce a)
             putStrLn (Text.unpack hashed)
   where
-    acmeOptions contacts dir state = Acme.AcmeOptions (coerce dir) (coerce contacts) (coerce state)
+    acmeOptions contacts dir state chal = Acme.AcmeOptions (coerce dir) (coerce contacts) (coerce state) (coerce chal)
 
     parseVars :: [Text] -> [(Text, Text)]
     parseVars xs = fmap parseVar xs

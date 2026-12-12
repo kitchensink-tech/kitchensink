@@ -197,7 +197,7 @@ fi
 # file and ACME certificates), the acme-tls/1 protocol being taken over, and a
 # domain the ACME server cannot be reached for not stopping the daemon. What
 # is not: an actual ACME exchange (see the acme-not-a-joke test suites).
-echo "== ACME (tls-alpn-01, stored certificates)"
+echo "== ACME (tls-alpn-01 and http-01, stored certificates)"
 no_acme=$(free_port)
 acme_state="${workdir}/acme-state"
 for name in alpha.test beta.test; do
@@ -241,6 +241,46 @@ elif grep -q "acmeDirectory" "${workdir}/acme-nodir.log"; then
 else
   echo "  FAIL --acmeDomain without --acmeDirectory: unexpected output"
   sed 's/^/    /' "${workdir}/acme-nodir.log"
+  failures=$((failures + 1))
+fi
+
+# --acmeChallenge http-01: the same stored certificate on HTTPS, the HTTP
+# server answers the site (and an unknown challenge token falls through to it),
+# and the challenge type is reported. An unknown challenge type is refused.
+acme01_http=$(free_port)
+acme01_https=$(free_port)
+start serve-acme-http01 "${KITCHEN_SINK}" serve --srcDir "${workdir}/alpha/src" --servMode SERVE \
+  --httpPort "${acme01_http}" --httpsPort "${acme01_https}" \
+  --acmeDomain alpha.test --acmeContact certmaster@alpha.test --acmeChallenge http-01 \
+  --acmeDirectory "http://127.0.0.1:${no_acme}/" --acmeStateDir "${acme_state}"
+if wait_http serve-acme-http01 "http://127.0.0.1:${acme01_http}/index.html"; then
+  run_check --title "Site alpha" --host alpha.test --cacert "${tls}/ca.pem" "https://127.0.0.1:${acme01_https}"
+  run_check --title "Site alpha" "http://127.0.0.1:${acme01_http}"
+  code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${acme01_http}/.well-known/acme-challenge/no-such-token")
+  if [ "${code}" = "404" ]; then
+    echo "  ok   http-01: an unknown challenge token falls through to the site (404)"
+  else
+    echo "  FAIL http-01: an unknown challenge token got HTTP ${code}"
+    failures=$((failures + 1))
+  fi
+  if grep -q "managing certificates for alpha.test (http-01)" "${workdir}/serve-acme-http01.log"; then
+    echo "  ok   http-01 challenge type reported"
+  else
+    echo "  FAIL http-01 challenge type not reported, last lines of serve-acme-http01.log:"
+    tail -n 20 "${workdir}/serve-acme-http01.log" | sed 's/^/    /'
+    failures=$((failures + 1))
+  fi
+fi
+if "${KITCHEN_SINK}" serve --srcDir "${workdir}/alpha/src" --servMode SERVE \
+  --httpsPort "$(free_port)" --acmeDomain alpha.test --acmeDirectory letsencrypt-staging \
+  --acmeChallenge dns-01 > "${workdir}/acme-badchallenge.log" 2>&1; then
+  echo "  FAIL --acmeChallenge dns-01 was accepted"
+  failures=$((failures + 1))
+elif grep -q "unknown ACME challenge" "${workdir}/acme-badchallenge.log"; then
+  echo "  ok   an unknown --acmeChallenge is refused"
+else
+  echo "  FAIL --acmeChallenge dns-01: unexpected output"
+  sed 's/^/    /' "${workdir}/acme-badchallenge.log"
   failures=$((failures + 1))
 fi
 

@@ -42,7 +42,7 @@ data CertificateSource
     = NoCertificates -- lazy way to force a {tag:/contents:} json serialization
     | CertificateFileSource CertificateFiles
     | {- | obtained from the ACME server of the multisite command line
-      (--acmeDirectory), with tls-alpn-01 challenges, one per domain
+      (--acmeDirectory), with its challenge type (--acmeChallenge), one per domain
       -}
       AcmeCertificate
     deriving (Generic, Show)

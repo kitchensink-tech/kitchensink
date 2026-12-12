@@ -44,7 +44,7 @@ import System.IO (hPutStrLn, stderr)
 import Prelude (id, (&&), (<=), (>=))
 
 import KitchenSink.Core.Build.Target (Target)
-import KitchenSink.Engine.Acme (Acme, AcmeOptions, acmeSniCredentials, runAcme, servesDomain, setupAcmeOrExit, withAcmeChallenges)
+import KitchenSink.Engine.Acme (Acme, AcmeChallenge (..), AcmeOptions, acmeChallenge, acmeHttp01Middleware, acmeSniCredentials, runAcme, servesDomain, setupAcmeOrExit, withAcmeChallenges)
 import KitchenSink.Engine.Config (ApiProxyConfig (..), Prefix, RewriteRule (..), SlashApiProxyDirective (..), TransportSecurity (..))
 import KitchenSink.Engine.Counters (timeItWithLabel)
 import KitchenSink.Engine.Diagnostics (reportDiagnostics)
@@ -156,8 +156,14 @@ run cmd = do
                                 (statusPage <> versionsSection [("prodapi", Paths_prodapi_core.version)] <> metricsSection "js/metrics.js")
                                 (coerce multiapp)
                                 (Proxy @MultiSiteApi)
-                    let webapp = RequestLogger.logStdoutDev prodapiapp
-                    let httpWarp = Warp.run <$> cmd.httpPort <*> pure webapp
+                    -- http-01 challenges are answered before any site's
+                    -- routing or forward-auth
+                    let webapp = RequestLogger.logStdoutDev (maybe id acmeHttp01Middleware acme prodapiapp)
+                    -- with ACME http-01 challenges, the HTTP server defaults
+                    -- to port 80: the only one the ACME server fetches them from
+                    let usesHttp01 = fmap acmeChallenge acme == Just Http01
+                    let httpPort = cmd.httpPort <|> (if usesHttp01 then Just 80 else Nothing)
+                    let httpWarp = Warp.run <$> httpPort <*> pure webapp
                     -- with ACME, the HTTPS server defaults to port 443: the
                     -- only one the ACME server connects to for tls-alpn-01
                     let httpsPort = cmd.httpsPort <|> fmap (const 443) acme
