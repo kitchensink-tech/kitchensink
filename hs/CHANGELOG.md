@@ -55,6 +55,16 @@
     page's JSON-LD, which becomes an `@graph`.
   `MetaData` gains a `seoSpec` field and `SiteInfo` the three keys.
 
+## Changed
+
+- Admits acme-not-a-joke 0.3 (`>= 0.2.0 && < 0.4`); its only breaking change
+  (an optional `Directory.meta`) does not touch kitchen-sink.
+  acme-not-a-joke-wai/-warp stay `< 0.2`.
+- The Hackage metadata revisions of prodapi-core 0.1.0.0, prodapi-web 0.1.0.0
+  and prodapi-proxy 0.2.0.0 now admit aeson 2.3 and tls 2.6, so
+  `hs/cabal.project` (and a downstream project) no longer needs any
+  `allow-newer`.
+
 # 0.3.0.0
 
 A major version per the PVP: the library moves to new major versions of

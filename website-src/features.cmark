@@ -216,8 +216,9 @@ libraries.
   balancer) but port 80 reaches Kitchen-Sink. With `http-01`, the HTTP port
   defaults to 80, the only one the ACME server fetches challenges from: use
   `--httpPort` only when something forwards port 80 to another port. The
-  challenge requests are answered before forward-auth, the refresh hook and
-  every site's routing; any other request on HTTP is served as usual.
+  challenge requests are answered before forward-auth, the
+  [refresh hook](/podman-image.html#on-every-push) and every site's routing;
+  any other request on HTTP is served as usual.
 
 Until the first certificate is obtained, TLS handshakes for that name fail.
 A failure to get a certificate does not stop the daemon: it is logged and
