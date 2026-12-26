@@ -1,4 +1,9 @@
-# Unreleased
+# 0.4.0.0
+
+A major version per the PVP: exposed records gain fields (`AcmeOptions`,
+`ForwardAuthConfig`, `Serve.Args`, `MetaData`, `SiteInfo`), so code that builds
+them with the library must be adapted. Command lines, `kitchen-sink.json` files
+and multisite configurations written for 0.3.0.0 work unchanged.
 
 ## Added
 
@@ -9,7 +14,9 @@
   and site routing, and the HTTP port defaults to 80. `AcmeOptions` gains a
   `challengeType` field; `KitchenSink.Engine.Acme` exports `AcmeChallenge`,
   `parseAcmeChallenge`, `acmeChallengeName`, `acmeChallenge` and
-  `acmeHttp01Middleware`.
+  `acmeHttp01Middleware`. Tried on Let's Encrypt's staging server only: a
+  first certificate and one forced renewal, served without a restart. When a
+  challenge is refused, the log does not give the ACME server's reason.
 - Forward-auth path exemptions: `serve --forwardAuthExempt <prefix>`
   (repeatable, needs `--forwardAuthUrl`) and an optional `exemptPrefixes`
   list in a multisite site's `forwardAuth` object. A request under an exempt
@@ -53,7 +60,9 @@
     `Organization` node with the `sameAs` links;
   - `websiteNode: true` adds a `WebSite` node (`name`, `url`) to the index
     page's JSON-LD, which becomes an `@graph`.
-  `MetaData` gains a `seoSpec` field and `SiteInfo` the three keys.
+  `MetaData` gains a `seoSpec` field and `SiteInfo` the three keys;
+  `KitchenSink.Layout.Blog.Metadata` exports `SeoSpec`, `PublisherSpec` and
+  their helpers.
 
 ## Changed
 
