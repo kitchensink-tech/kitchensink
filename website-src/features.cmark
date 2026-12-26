@@ -196,8 +196,8 @@ domain, with one of two challenges:
 
 #### what has been tried
 
-Both challenges are available, but only TLS-ALPN-01 has been seen to work with
-Let's Encrypt (as of 26 December 2026):
+Both challenges have been seen to work with Let's Encrypt, but Kitchen-Sink has
+only used HTTP-01 with its staging server (as of 26 December 2026):
 
 - **TLS-ALPN-01, published packages, staging**: with kitchen-sink 0.3.0.0,
   acme-not-a-joke 0.3.0.0, acme-not-a-joke-wai 0.1.0.1 and
@@ -210,27 +210,41 @@ Let's Encrypt (as of 26 December 2026):
   The site shares port 443 with others, behind an nginx that passes
   connections on by server name without decrypting them. On staging, a forced
   renewal was served about three seconds later, without a restart.
-- **HTTP-01**: not yet tried with Let's Encrypt.
+- **HTTP-01, main branch before the 0.4.0.0 release, staging**: Kitchen-Sink
+  got a first certificate, then served the certificate of one forced renewal
+  without a restart. It has not ordered a production certificate with HTTP-01.
+- **HTTP-01, the acme-not-a-joke libraries alone, production**: a small program
+  using the published libraries, without Kitchen-Sink, got a trusted
+  certificate from the production server in 17 seconds, after a first order and
+  forced renewals on staging. It ran behind an nginx that passes on only the
+  challenge path.
 
-Not checked yet: a production certificate or a renewal with the published
-packages, the renewal of a production certificate, and validation over IPv6.
+Not checked yet:
+
+- with Kitchen-Sink: a production certificate with HTTP-01, or with the
+  published packages;
+- a renewal that is due (the ones above were forced), and the renewal of a
+  production certificate;
+- validation over IPv6;
+- with HTTP-01: what happens when port 80 is closed, and several names in one
+  certificate (Kitchen-Sink orders one certificate per name).
+
+When the ACME server refuses a challenge, the log only says that it could not
+validate it, without the server's reason.
 
 #### versions needed
 
-- acme-not-a-joke 0.3 or later. With 0.2.0.0, an order on Let's Encrypt's
-  staging server failed with `could not read authorization`.
-- acme-not-a-joke-wai 0.1.0.1 or later for TLS-ALPN-01: 0.1.0.0 cannot get a
-  certificate with this challenge.
-- for HTTP-01, a kitchen-sink [built from
-  source](/getting-started.html): `--acmeChallenge` came after the 0.3.0.0
-  release, which only has TLS-ALPN-01.
+Use kitchen-sink 0.4.0.0 or later, for both challenges:
 
-An ordinary `cabal install` normally picks these library versions already. To
-make sure of it, give them to cabal:
+`$ cabal update && cabal install kitchen-sink`
 
-`$ cabal install kitchen-sink --constraint='acme-not-a-joke>=0.3' --constraint='acme-not-a-joke-wai>=0.1.0.1'`
+It is the first release with HTTP-01 (`--acmeChallenge`), and it only accepts
+library versions that can get a certificate:
 
-(In the `hs/` directory of a checkout, leave out the `kitchen-sink` argument.)
+- acme-not-a-joke 0.3 or later: with 0.2.0.0, an order on Let's Encrypt's
+  staging server failed with `could not read authorization`;
+- acme-not-a-joke-wai 0.1.0.1 or later: 0.1.0.0 cannot get a certificate with
+  TLS-ALPN-01.
 
 #### using it
 
