@@ -46,7 +46,7 @@ secret files only; at start it:
 2. starts oauth2-proxy on `127.0.0.1:4180`, mounted at `/api/oauth2`;
 3. runs `kitchen-sink serve --servMode SERVE` on the site, with [forward
    authentication](/forward-auth.html) against oauth2-proxy (`/api/oauth2/`
-   exempt and proxied to it) and [ACME certificates](/features.html);
+   exempt and proxied to it) and [ACME certificates](/features.html#automatic-https-acme);
 4. watches both processes: when one exits, the container exits, and the
    service manager restarts it.
 
