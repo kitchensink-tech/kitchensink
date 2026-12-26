@@ -71,3 +71,5 @@ The `<head>` is an article's, as with the `article` layout:
 Like an `article`, the page is listed in the sitemap, the feeds and the
 article listings. The layout accepts the `Public` and `Upcoming` publication
 statuses (an `Upcoming` one is `noindex` as usual).
+
+[Sponsors](/sponsors.html)

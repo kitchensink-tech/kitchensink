@@ -3,7 +3,7 @@
 , "twitterLogin": "lucasdicioccio"
 , "homeLink": {"label": "Home", "icon": "/images/logo.png"}
 , "datasources": {"main":{"sqlite": "northwind.db"}}
-, "menu": []
+, "menu": [{"label": "Sponsors", "url": "/sponsors.html"}]
 , "footer":
   { "columns": [{"heading": "Docs", "links": [{"label": "Features", "url": "/features.html"}, {"label": "GitHub", "url": "https://github.com/kitchensink-tech/kitchensink"}]}]
   , "legal": "Kitchen-Sink is open source."
