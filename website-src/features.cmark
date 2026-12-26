@@ -182,23 +182,79 @@ If you specify neither HTTP nor HTTPS the binary will load and exit immediately.
 
 Instead of certificate files, Kitchen-Sink can obtain its certificates from an
 ACME server such as [Let's Encrypt](https://letsencrypt.org/), keep them on
-disk and renew them before they expire, in the spirit of Caddy. By default
-it uses TLS-ALPN-01 challenges (RFC 8737): the ACME server validates a domain
-by connecting to port 443 of that domain, and the HTTPS server answers the
-challenge itself, so no port 80 is needed. HTTP-01 challenges (RFC 8555) are
-available too, with `--acmeChallenge http-01`: the ACME server then fetches
-`http://<domain>/.well-known/acme-challenge/<token>` on port 80, and the HTTP
-server answers it. This is built on the
-[acme-not-a-joke](https://lucasdicioccio.github.io/acme-not-a-joke/)
-libraries.
+disk and renew them before they expire, in the spirit of Caddy. This is built
+on the [acme-not-a-joke](https://lucasdicioccio.github.io/acme-not-a-joke/)
+libraries. The ACME server first checks that the daemon answers for the
+domain, with one of two challenges:
 
-`$ kitchen-sink serve --srcDir website-src --servMode SERVE --acmeDomain example.com --acmeContact certmaster@example.com --acmeDirectory letsencrypt --acmeStateDir /var/lib/kitchen-sink/acme`
+- **TLS-ALPN-01** (RFC 8737, the default): it connects to port 443 of the
+  domain, and the HTTPS server answers the challenge itself. No port 80 is
+  needed.
+- **HTTP-01** (RFC 8555), with `--acmeChallenge http-01`: it fetches
+  `http://<domain>/.well-known/acme-challenge/<token>` on port 80, and the
+  HTTP server answers it.
+
+#### what has been tried
+
+Both challenges are available, but only TLS-ALPN-01 has been seen to work with
+Let's Encrypt (as of 26 December 2026):
+
+- **TLS-ALPN-01, published packages, staging**: with kitchen-sink 0.3.0.0,
+  acme-not-a-joke 0.3.0.0, acme-not-a-joke-wai 0.1.0.1 and
+  acme-not-a-joke-warp 0.1.0.0, a new site got a certificate from Let's
+  Encrypt's staging server about 15 seconds after it started, and served it on
+  port 443.
+- **TLS-ALPN-01, earlier patched build, production**: on 23 December 2026, a
+  public site got a trusted certificate from Let's Encrypt's production server.
+  That build already had the fix released since in acme-not-a-joke-wai 0.1.0.1.
+  The site shares port 443 with others, behind an nginx that passes
+  connections on by server name without decrypting them. On staging, a forced
+  renewal was served about three seconds later, without a restart.
+- **HTTP-01**: not yet tried with Let's Encrypt.
+
+Not checked yet: a production certificate or a renewal with the published
+packages, the renewal of a production certificate, and validation over IPv6.
+
+#### versions needed
+
+- acme-not-a-joke 0.3 or later. With 0.2.0.0, an order on Let's Encrypt's
+  staging server failed with `could not read authorization`.
+- acme-not-a-joke-wai 0.1.0.1 or later for TLS-ALPN-01: 0.1.0.0 cannot get a
+  certificate with this challenge.
+- for HTTP-01, a kitchen-sink [built from
+  source](/getting-started.html): `--acmeChallenge` came after the 0.3.0.0
+  release, which only has TLS-ALPN-01.
+
+An ordinary `cabal install` normally picks these library versions already. To
+make sure of it, give them to cabal:
+
+`$ cabal install kitchen-sink --constraint='acme-not-a-joke>=0.3' --constraint='acme-not-a-joke-wai>=0.1.0.1'`
+
+(In the `hs/` directory of a checkout, leave out the `kitchen-sink` argument.)
+
+#### using it
+
+With TLS-ALPN-01, port 443 of the domain must reach Kitchen-Sink:
+
+`$ kitchen-sink serve --srcDir website-src --servMode SERVE --acmeDomain example.org --acmeContact certmaster@example.org --acmeDirectory letsencrypt-staging --acmeStateDir /var/lib/kitchen-sink/acme-staging`
+
+With HTTP-01, port 80 of the domain must reach it, and the site is served on
+port 443 as well:
+
+`$ kitchen-sink serve --srcDir website-src --servMode SERVE --acmeChallenge http-01 --acmeDomain example.org --acmeContact certmaster@example.org --acmeDirectory letsencrypt-staging --acmeStateDir /var/lib/kitchen-sink/acme-staging`
+
+Once this works, switch to `--acmeDirectory letsencrypt` with another
+`--acmeStateDir`: a stored staging certificate would otherwise be kept until
+its renewal.
+
+The options:
 
 - `--acmeDomain <name>` turns ACME on, repeat it for several names (one
   certificate per name; the first one is presented to clients asking for no
   name or an unknown one). The HTTPS port then defaults to 443, the only one
-  the ACME server connects to: use `--httpsPort` only when something forwards
-  port 443 to another port without terminating TLS. It cannot be combined with
+  the ACME server connects to for TLS-ALPN-01: use `--httpsPort` only when
+  something forwards port 443 to another port without terminating TLS. It
+  cannot be combined with
   `--tlsCertFile`/`--tlsKeyFile`.
 - `--acmeDirectory` is required: `letsencrypt`, `letsencrypt-staging` (its
   certificates are not trusted by browsers, but its rate limits are much
@@ -233,7 +289,7 @@ certificates with an `AcmeCertificate` source, for its `sniDomains` (or the
 site's `domain` when they are `null`):
 
 ```json
-{ "sniDomains": ["example.com", "www.example.com"]
+{ "sniDomains": ["example.org", "www.example.org"]
 , "certificate": { "tag": "AcmeCertificate" }
 }
 ```
