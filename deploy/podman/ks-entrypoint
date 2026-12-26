@@ -7,7 +7,7 @@
 #   3. starts oauth2-proxy on 127.0.0.1:4180, mounted at /api/oauth2;
 #   4. starts `kitchen-sink serve --servMode SERVE`, which asks oauth2-proxy
 #      before serving anything but /api/oauth2/, with ACME certificates;
-#   5. supervises both: when either exits, the other is stopped and the
+#   5. supervises them: when one exits, the others are stopped and the
 #      container exits with the first one's status.
 # With a refresh token or a GitHub webhook secret mounted, `serve` also
 # answers a refresh hook that reruns ks-site-sync (see below). With
@@ -207,7 +207,7 @@ if [ -n "${pull_interval}" ]; then
   (
     trap - TERM INT
     while sleep "${pull_interval}"; do
-      ks-site-sync || log "periodic pull failed, still serving the previous checkout"
+      ks-site-sync || log "periodic pull failed, trying again in ${pull_interval}"
     done
   ) &
   pids+=($!)
@@ -229,7 +229,7 @@ if [ "${stopping}" = yes ]; then
   wait
   exit 0
 fi
-# Neither process is meant to exit: even a clean exit is a failure here, so
+# No process is meant to exit: even a clean exit is a failure here, so
 # that Restart=on-failure (or --restart on-failure) brings the container back.
 log "a process exited (status ${status}), stopping the container"
 stop

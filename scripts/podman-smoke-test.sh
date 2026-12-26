@@ -9,7 +9,9 @@
 #      redirect to the sign-in, /api/oauth2/ reaches oauth2-proxy without the
 #      check, and a forged X-Auth-Request-Email does not get through;
 #   3. KS_AUTH=none with KS_GIT_PULL_INTERVAL: a new commit is pulled and
-#      served by itself, and a failed fetch keeps serving the old checkout.
+#      served by itself (also one that only deletes a page), a failed or
+#      hanging fetch keeps serving the old checkout, and the container stops
+#      at once.
 # Nothing talks to Google or to an ACME server: the sign-in itself and the
 # ACME path are not exercised here.
 #
@@ -228,17 +230,38 @@ fi
 
 # 3. the periodic pull
 echo "== KS_GIT_PULL_INTERVAL"
-code=0
-podman run --rm "${common[@]:1}" -e KS_AUTH=none -e KS_GIT_PULL_INTERVAL=0 "${image}" > /dev/null 2>&1 || code=$?
-if [ "${code}" = 64 ]; then
-  ok "KS_GIT_PULL_INTERVAL=0 is refused at start"
-else
-  fail "KS_GIT_PULL_INTERVAL=0 -> exit ${code}, want 64"
-fi
+for bad in 0 -5 1.5m 5x "5 m"; do
+  code=0
+  timeout 60 podman run --rm "${common[@]:1}" -e KS_AUTH=none -e KS_GIT_PULL_INTERVAL="${bad}" "${image}" > /dev/null 2>&1 || code=$?
+  if [ "${code}" = 64 ]; then
+    ok "KS_GIT_PULL_INTERVAL='${bad}' is refused at start"
+  else
+    fail "KS_GIT_PULL_INTERVAL='${bad}' -> exit ${code}, want 64"
+  fi
+done
+
+# commit_site <message>: commits everything in the site's repository
+commit_site() {
+  git -C "${site_repo}" add -A
+  git -C "${site_repo}" -c user.name=smoke -c user.email=smoke@example.invalid commit --quiet -m "$1"
+}
+# wait_for <tries> <command...>: retries every half second
+wait_for() {
+  local tries=$1
+  shift
+  for _ in $(seq 1 "${tries}"); do
+    if "$@"; then return 0; fi
+    sleep 0.5
+  done
+  return 1
+}
+in_logs() { grep -qF -- "$2" <<< "$(podman logs "$1" 2>&1)"; }
+answers() { [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$1")" = "$2" ]; }
+
 port=$(free_port)
 name="ks-smoke-pull-$$"
 containers+=("${name}")
-podman run --name "${name}" "${common[@]}" -e KS_AUTH=none -e KS_GIT_PULL_INTERVAL=1 \
+podman run --name "${name}" "${common[@]}" -e KS_AUTH=none -e KS_GIT_PULL_INTERVAL=1 -e KS_GIT_FETCH_TIMEOUT=3 \
   -p "127.0.0.1:${port}:8080" "${image}" > /dev/null
 if wait_up "${name}" "http://127.0.0.1:${port}/"; then
   marker="pulled-by-podman-smoke-$$"
@@ -276,6 +299,63 @@ if wait_up "${name}" "http://127.0.0.1:${port}/"; then
     fail "a failed fetch: logged ${failed}, running ${running}"
   fi
   mv "${site_repo}/.git.away" "${site_repo}/.git"
+
+  # pulls without a new commit leave the files alone (a generator's output)
+  podman exec "${name}" touch /srv/site/src/generated.txt
+  sleep 3
+  if podman exec "${name}" test -e /srv/site/src/generated.txt; then
+    ok "a pull without a new commit leaves the files alone"
+  else
+    fail "a pull without a new commit removed an untracked file"
+  fi
+
+  # a git lock left by a killed run does not block the next update, and a
+  # commit that only deletes a page is served too
+  podman exec "${name}" touch /srv/site/.git/index.lock
+  page="http://127.0.0.1:${port}/raw/smoke-raw.txt"
+  echo smoke > "${site_repo}/src/smoke-raw.txt"
+  commit_site "add a file"
+  if wait_for 40 answers "${page}" 200; then
+    ok "a leftover git lock does not block the pull"
+  else
+    fail "the pull after a leftover git lock is not served"
+  fi
+  rm "${site_repo}/src/smoke-raw.txt"
+  commit_site "delete a file"
+  if wait_for 40 answers "${page}" 404; then
+    ok "a commit that only deletes a file is served"
+  else
+    fail "a deleted file is still served"
+  fi
+
+  # a fetch that hangs is given up, and later pulls work again
+  podman exec "${name}" git -C /srv/site config remote.origin.uploadpack 'sleep 300; git-upload-pack'
+  if wait_for 40 in_logs "${name}" "not done after 3"; then
+    ok "a hanging fetch is given up"
+  else
+    fail "a hanging fetch is not given up"
+  fi
+  podman exec "${name}" git -C /srv/site config --unset remote.origin.uploadpack
+  printf '\nafter-the-hang\n' >> "${site_repo}/src/index.cmark"
+  commit_site "after the hang"
+  if wait_for 40 in_logs "${name}" ": after the hang"; then
+    ok "pulls go on after a hanging fetch"
+  else
+    fail "no pull after a hanging fetch"
+  fi
+
+  # stopping during a (hanging) pull: at once, with status 0
+  podman exec "${name}" git -C /srv/site config remote.origin.uploadpack 'sleep 300; git-upload-pack'
+  sleep 2
+  before="$(date +%s)"
+  podman stop --time 20 "${name}" > /dev/null
+  took=$(($(date +%s) - before))
+  code="$(podman inspect -f '{{.State.ExitCode}}' "${name}")"
+  if [ "${code}" = 0 ] && [ "${took}" -lt 10 ]; then
+    ok "the container stops at once (${took}s, status 0)"
+  else
+    fail "stopping the container took ${took}s, status ${code}"
+  fi
 fi
 
 if [ "${failures}" -ne 0 ]; then

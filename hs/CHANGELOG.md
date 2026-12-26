@@ -6,8 +6,10 @@
   the container reruns `ks-site-sync` on that period, as a supervised
   process; `serve` picks the new files up by itself. `ks-site-sync` now logs
   each update with the new commit (`updated <old> -> <new>: <subject>`),
-  keeps the checkout as it was when the fetch fails, and never runs twice at
-  once (a lock shared with the refresh hook).
+  keeps the checkout as it was when the fetch fails or takes longer than
+  `KS_GIT_FETCH_TIMEOUT` (default `5m`), touches no file when there is no new
+  commit, has `serve` reload after a commit that only deletes files, and never
+  runs twice at once (a lock shared with the refresh hook).
 
 # 0.4.0.0
 

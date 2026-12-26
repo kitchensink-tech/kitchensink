@@ -14,8 +14,10 @@
 # webhook secret mounted, `serve`'s refresh hook runs it too, and with
 # KS_GIT_PULL_INTERVAL set ks-entrypoint runs it periodically. Runs never
 # overlap: a second one waits for the first (a lock on KS_SITE_SYNC_LOCK,
-# default /tmp/ks-site-sync.lock). A failed fetch leaves the checkout as it
-# was, so the site keeps being served from the last good commit.
+# default /tmp/ks-site-sync.lock). A fetch that fails, or takes longer than
+# KS_GIT_FETCH_TIMEOUT (default 5m), leaves the checkout as it was, so the site
+# keeps being served from the last good commit. When there is no new commit the
+# files are not touched at all.
 #
 # Credentials come from files, never from the environment:
 #   KS_GIT_TOKEN_FILE   (default /run/secrets/ks-git-token): an HTTPS token,
@@ -46,6 +48,10 @@ case "${repo}" in
   *://*@*) die "KS_GIT_REPO must not carry credentials; put a token in ${token_file} instead" ;;
 esac
 
+fetch_timeout="${KS_GIT_FETCH_TIMEOUT:-5m}"
+[[ "${fetch_timeout}" =~ ^0*[1-9][0-9]*[smhd]?$ ]] \
+  || die "KS_GIT_FETCH_TIMEOUT must be a positive number of seconds, or a number followed by s, m, h or d (got '${fetch_timeout}')"
+
 export GIT_TERMINAL_PROMPT=0
 
 # One run at a time: the refresh hook and the periodic pull may fire together.
@@ -70,20 +76,42 @@ if [ -r "${ssh_key_file}" ]; then
 fi
 
 if [ -d "${checkout}/.git" ]; then
-  before="$(git -C "${checkout}" rev-parse --short HEAD)"
-  git -C "${checkout}" fetch --quiet --depth 1 origin "${ref:-HEAD}" \
-    || die "fetching ${ref:-the default branch} failed, still at ${before}"
-  git -C "${checkout}" reset --quiet --hard FETCH_HEAD
-  git -C "${checkout}" clean --quiet -ffdx
-  after="$(git -C "${checkout}" rev-parse --short HEAD)"
+  # Nothing else runs git here while we hold the lock: a git lock file is a
+  # leftover of a run that was killed (e.g. the container was stopped), and
+  # would make every later run fail.
+  find "${checkout}/.git" -name '*.lock' -type f -delete
+
+  before="$(git -C "${checkout}" rev-parse --verify --quiet HEAD || echo none)"
+  # Bounded, or a stalled connection would hold the lock, and so block every
+  # later pull, for ever. git does not inherit the lock, and packs its objects
+  # in the foreground rather than in a process that outlives this one.
+  status=0
+  timeout --kill-after=10 "${fetch_timeout}" \
+    git -C "${checkout}" -c gc.autoDetach=false fetch --quiet --depth 1 origin "${ref:-HEAD}" 9>&- \
+    || status=$?
+  case "${status}" in
+    0) ;;
+    124 | 137) die "fetching ${ref:-the default branch} failed, still at ${before:0:7}: not done after ${fetch_timeout} (KS_GIT_FETCH_TIMEOUT)" ;;
+    *) die "fetching ${ref:-the default branch} failed, still at ${before:0:7}" ;;
+  esac
+  after="$(git -C "${checkout}" rev-parse --verify --quiet 'FETCH_HEAD^{commit}')" \
+    || die "${ref:-the default branch} is not a commit, still at ${before:0:7}"
+
   if [ "${before}" = "${after}" ]; then
-    log "${ref:-the default branch} at ${after}, unchanged"
+    # Leave the files alone: the site's generators may have written some.
+    log "${ref:-the default branch} at ${after:0:7}, unchanged"
   else
-    log "updated ${before} -> ${after}: $(git -C "${checkout}" log -1 --format=%s HEAD)"
+    { git -C "${checkout}" reset --quiet --hard "${after}" && git -C "${checkout}" clean --quiet -ffdx; } \
+      || die "updating the checkout from ${before:0:7} to ${after:0:7} failed"
+    # `serve` does not reload when files are only deleted: write one (without
+    # an extension, so not part of the site; the next update removes it).
+    src="${checkout}/${KS_SITE_SUBDIR:-.}"
+    [ ! -d "${src}" ] || echo "${after}" > "${src}/.ks-site-sync"
+    log "updated ${before:0:7} -> ${after:0:7}: $(git -C "${checkout}" log -1 --format=%s HEAD)"
   fi
 else
   [ -z "$(ls -A "${checkout}" 2> /dev/null)" ] || die "${checkout} is neither empty nor a git checkout"
   log "cloning ${ref:-the default branch} into ${checkout}"
   git clone --quiet --depth 1 --single-branch ${ref:+--branch "${ref}"} -- "${repo}" "${checkout}"
-  log "at $(git -C "${checkout}" rev-parse --short HEAD)"
+  log "at $(git -C "${checkout}" rev-parse HEAD | cut -c 1-7)"
 fi

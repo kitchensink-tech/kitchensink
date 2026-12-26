@@ -133,9 +133,10 @@ daemon-reload` and `systemctl --user start kitchen-sink-site`.
 
 The site is cloned once, at start: restart the container to serve a new
 commit, let a push refresh it ([below](#on-every-push)), or pull on a
-period ([below](#periodically)). The clone is done by the `ks-site-sync` script of the image, which
-fetches and resets the checkout when it exists; running it in a live
-container updates the files in place, and `serve` reloads the site by itself:
+period ([below](#periodically)). The clone is done by the `ks-site-sync`
+script of the image, which fetches and, when there is a new commit, resets the
+checkout when it exists; running it in a live container updates the files in
+place, and `serve` reloads the site by itself:
 
 `$ podman exec kitchen-sink-site ks-site-sync`
 
@@ -184,14 +185,17 @@ Without a webhook (a repository that cannot reach the container, or as a
 safety net next to one), set `KS_GIT_PULL_INTERVAL`: the container runs
 `ks-site-sync` on that period, e.g. `KS_GIT_PULL_INTERVAL=5m` (a number of
 seconds, or a number followed by `s`, `m`, `h` or `d`; empty, the default,
-turns it off). Each pull is logged, with the new commit and its subject
-when the checkout moved:
+turns it off; anything else stops the container at start). The next pull
+starts that long after the previous one ended. Each pull is logged, with the
+new commit and its subject when the checkout moved:
 
 `ks-site-sync: updated 1a2b3c4 -> 5d6e7f8: Fix the team page`
 
-A failed fetch (the repository unreachable, a revoked token) leaves the
-checkout as it was, so the last good commit keeps being served, and the
-next period tries again. Pulls never overlap, also with the refresh hook.
+A failed fetch (the repository unreachable, a revoked token, or a fetch that
+takes longer than `KS_GIT_FETCH_TIMEOUT`, `5m` by default) leaves the checkout
+as it was, so the last good commit keeps being served, and the next period tries again. Pulls
+never overlap, also with the refresh hook: a push received during a pull is
+pulled right after it.
 
 # Things to know
 
@@ -207,5 +211,5 @@ next period tries again. Pulls never overlap, also with the refresh hook.
   commits a scaffolded site to a local repository, and runs the container on
   it, without authentication and then with oauth2-proxy and a made-up Google
   client (checking the redirect to the sign-in, the exempt `/api/oauth2/`
-  routes, and `ks-site-sync`). It talks neither to Google nor to an ACME
+  routes, and `ks-site-sync`), and then with a periodic pull. It talks neither to Google nor to an ACME
   server.
