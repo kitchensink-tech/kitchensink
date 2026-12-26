@@ -57,9 +57,17 @@
 
 ## Changed
 
-- Admits acme-not-a-joke 0.3 (`>= 0.2.0 && < 0.4`); its only breaking change
-  (an optional `Directory.meta`) does not touch kitchen-sink.
-  acme-not-a-joke-wai/-warp stay `< 0.2`.
+- Requires acme-not-a-joke 0.3 (`>= 0.3 && < 0.4`), as a safeguard: an
+  ordinary install normally picks 0.3.0.0 already, but 0.2.0.0 was still
+  allowed, and an order on Let's Encrypt staging failed with it (`could not
+  read authorization`). The likely, not proven, cause is that 0.2 cannot read
+  an authorization offering a challenge without a token (`dns-persist-01`),
+  which 0.3 skips. The only breaking change of 0.3 (an optional
+  `Directory.meta`) does not touch kitchen-sink.
+- Requires acme-not-a-joke-wai 0.1.0.1 (`>= 0.1.0.1 && < 0.2`): the TLS-ALPN-01
+  handler of 0.1.0.0 lacks the `Authorizing` case and crashes before any
+  certificate is issued, so with it the default `--acmeChallenge tls-alpn-01`
+  cannot get a certificate. acme-not-a-joke-warp stays `< 0.2`.
 - The Hackage metadata revisions of prodapi-core 0.1.0.0, prodapi-web 0.1.0.0
   and prodapi-proxy 0.2.0.0 now admit aeson 2.3 and tls 2.6, so
   `hs/cabal.project` (and a downstream project) no longer needs any
