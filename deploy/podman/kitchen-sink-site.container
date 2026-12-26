@@ -15,7 +15,8 @@
 # Restart the unit to pick up a new commit of the site, or refresh it on every
 # push with a GitHub webhook (see website-src/podman-image.cmark):
 #   openssl rand -hex 32 | tr -d '\n' | podman secret create ks-github-webhook-secret -
-# and uncomment the Secret= line below.
+# and uncomment the Secret= line below. Or pull on a period instead (or as
+# well): KS_GIT_PULL_INTERVAL=5m in the environment file.
 
 [Unit]
 Description=kitchen-sink site behind oauth2-proxy
