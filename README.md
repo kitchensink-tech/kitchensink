@@ -25,6 +25,8 @@ hs/           -- haskell source files
 purs/         -- purescript source files
 scaffolding/  -- helper scripts and data to scaffold a project
 website-src/  -- the Kitchen-Sink source for the main website, which doubles as a real-world example
+deploy/       -- deployment recipes (podman/: a container image with oauth2-proxy)
+scripts/      -- test and development scripts
 ```
 
 # usage
@@ -41,6 +43,9 @@ cd hs
 cabal build
 cabal install
 ```
+
+The [released versions](https://hackage.haskell.org/package/kitchen-sink) are on
+Hackage: `cabal update && cabal install kitchen-sink`.
 
 ## minimal site setup
 

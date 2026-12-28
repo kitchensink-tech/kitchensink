@@ -72,14 +72,17 @@ built binary instead:
   and the fallback for unknown hosts. It also runs both with ACME
   certificates (tls-alpn-01, and http-01 for `serve`) stored by a previous run, against an ACME server
   that cannot be reached, which checks the HTTPS side of ACME but not an
-  actual exchange with an ACME server. Last, it puts `serve` and `multisite`
+  actual exchange with an ACME server. Then it puts `serve` and `multisite`
   behind a stub [forward-auth](/forward-auth.html) service and checks the
   allowed, redirected and auth-down (503) cases, and the exempt paths (served
-  without the auth call, at segment boundaries only). It needs `openssl`, `curl`, `jq` and `python3`.
+  without the auth call, at segment boundaries only), then checks the
+  [refresh hook](/podman-image.html#on-every-push) of `serve` (bearer token
+  and signed GitHub deliveries). It needs `openssl`, `curl`, `jq` and `python3`.
 - `bash scripts/podman-smoke-test.sh` builds the [podman
   image](/podman-image.html) (kitchen-sink + oauth2-proxy) and runs it on a
   scaffolded site committed to a local git repository, with and without
-  oauth2-proxy (a made-up Google client: nothing leaves the machine). It needs
+  oauth2-proxy (a made-up Google client: nothing talks to Google or to an ACME
+  server), and with a periodic pull. It needs
   `podman`, `git`, `curl` and `python3`.
 
 The HTTP checks of `daemon-test.sh` live in `scripts/daemon-check.sh`, which
