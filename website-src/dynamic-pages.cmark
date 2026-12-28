@@ -288,9 +288,10 @@ are not under `/raw/data/`, its generators do not run, and the page is absent
 from `/json/`, `/text/`, the topic and hashtag listings, the feeds and the site
 graph.
 
-Earlier versions (0.4.0.0) did publish the datasets of such a page. Files already
-written by `produce` stay where they are: delete them from the output directory
-and from the web server, and consider what they held as public.
+Every version before 0.5.0.0 did publish the datasets of such a page, the output
+of its generators, and its title and summary: upgrade. Files already written by
+`produce` stay where they are: delete them from the output directory and from
+the web server, and consider what they held as public.
 
 It does not protect:
 
