@@ -96,6 +96,7 @@ The pipeline is `Site → [Target] → bytes`, and both `produce` and `serve` re
 
 - **`Core/`** — format-agnostic machinery, parameterized over an extension type `ext`.
   - `Core.Section` — the section format above.
+  - `Core.Access` — the `auth` key of build-info: the only place it is interpreted. `Layout.Blog.Targets.siteTargets` drops every article that requires a sign-in before building any target, `SiteLoader` refuses values it does not know, `Engine.Dynamic` asks for the sign-in.
   - `Core.Build.Site` — `Site ext`, a record of `Sourced` articles, images, css, js, …
   - `Core.Build.Target` — `Target ext a = { destination, productionRule, summary }`. A `ProductionRule` is one of `ProduceAssembler` (pure, in-memory rendering), `ProduceGenerator` (IO/subprocess, e.g. `execCmd` for graphviz), or `ProduceFileCopy`.
   - `Core.Assembler` — `Assembler ext a = Either (AssemblerError ext) a`, a pure monad for turning sections into HTML/text. `Core.Generator` is its impure counterpart.

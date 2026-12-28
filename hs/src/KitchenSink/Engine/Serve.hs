@@ -10,6 +10,7 @@ import Control.Monad (when)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (fromMaybe, isJust)
 import Data.Time.Clock (getCurrentTime)
+import Data.Text qualified as Text
 import Lucid as Lucid
 import Lucid.Base qualified as Lucid
 import Network.HTTP.Client.TLS (newTlsManager)
@@ -30,6 +31,7 @@ import Prelude (Read, error, id, (&&), (||))
 import KitchenSink.Core.Assembler (Assembler)
 import KitchenSink.Engine.Acme (AcmeChallenge (..), AcmeOptions, acmeChallenge, acmeHttp01Middleware, acmeTlsSettings, runAcme, setupAcmeOrExit)
 import KitchenSink.Engine.Api
+import KitchenSink.Engine.Auth (checkAuthConfig)
 import KitchenSink.Engine.Config
 import KitchenSink.Engine.Diagnostics (reportDiagnostics)
 import KitchenSink.Engine.Dynamic (dynamicMiddleware, dynamicOptionsFromConfig)
@@ -91,7 +93,8 @@ run cmd = do
     let adaptTargets = fmap (fmap (const ()))
     let handleLoadSite = do
             site <-
-                loadSite
+                loadSiteExcept
+                    [kitchensinkFilePath]
                     cmd.variables
                     serveMetadata.pathPrefix
                     (extraSectiontypes Blog.layout)
@@ -108,6 +111,11 @@ run cmd = do
                 (produceTarget print)
     let devengine = prodengine{execLoadMetaExtradata = loadDevModeExtraData kitchensinkFilePath}
     ksconfig <- loadJSONFile @Config kitchensinkFilePath >>= maybe (error "couldn't load kitchensink.json") pure
+    when cmd.dynamic $ case traverse checkAuthConfig ksconfig.auth of
+        Left err -> do
+            hPutStrLn stderr (kitchensinkFilePath <> ": " <> Text.unpack err)
+            exitFailure
+        Right _ -> pure ()
     kswebapp <- case cmd.servMode of
         DEV -> runDev ksconfig devengine srcPath
         SERVE -> runServe ksconfig prodengine srcPath

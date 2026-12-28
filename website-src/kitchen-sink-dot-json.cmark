@@ -98,3 +98,4 @@ The normal mode for KitchenSink is to locate `kitchen-sink.json` in your site so
 Thus, if your `--srcDir` parameter is `foobar`, KitchenSink will look for `foobar/kitchen-sink.json`.
 
 You can override where to locate this special file with the `--ksFile` command line argument.
+Like `kitchen-sink.json`, the file you give is not published with the site when it is in the source directory.
