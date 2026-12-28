@@ -282,13 +282,27 @@ CMARK
 # a page with "auth":"required" (KitchenSink.Engine.Auth) must be just as
 # inert under `produce` as any other dynamic page -- auth is a serve-time
 # concern, so `produce` must accept the field, skip the page, and never try
-# to enforce or even parse credentials.
+# to enforce or even parse credentials. Nothing else of that file may be
+# written either (datasets, generated files, JSON and text renderings,
+# listings), nor a configuration file that holds sign-in secrets.
 cat > "${dyncase}/src/admin-profile.cmark" <<'CMARK'
 =base:build-info.json
 {"layout":"dynamic","route":"/admin/:id","auth":"required"}
 
 =base:preamble.json
-{"author":"Smoke Test","title":"Admin profile"}
+{"author":"Smoke Test","title":"Admin profile KS-PRIVATE"}
+
+=base:topic.json
+{"topics":["private-topic"],"keywords":[]}
+
+=base:dataset.json ledger
+{"note":"KS-PRIVATE json"}
+
+=base:dataset.tramaj-json computed
+{ format: "json", contents: {note: "KS-PRIVATE tramaj"} }
+
+=generator:cmd.json
+{"cmd":"echo","args":["KS-PRIVATE generated"],"target":"private.txt"}
 
 =base:dataset.sql user
 SELECT id, name FROM users WHERE id = :id AND :user_id IS NOT NULL
@@ -296,8 +310,15 @@ SELECT id, name FROM users WHERE id = :id AND :user_id IS NOT NULL
 =base:main-content.tramaj-doc
 .div(.h1("Admin ", $ctx.request.params.id), .p("user: ", $ctx.request.user))
 CMARK
+for config in production staging; do
+  jq '. + {auth: {provider: {users: []}, cookieSecret: "KS-PRIVATE throwaway example"}}' \
+    "${scaffold}/src/kitchen-sink.json" > "${dyncase}/src/${config}.json"
+done
+printf '{"fruit":"apple"}\n' > "${dyncase}/src/fruits.json"
+rm -rf "${dyncase}/www"
+bash scaffolding/outputdir.sh "${dyncase}/www" > /dev/null
 echo "== dynamic page: produce skips it"
-if PATH="${stubs}:${PATH}" "${KITCHEN_SINK}" produce --srcDir "${dyncase}/src" --outDir "${dyncase}/www" > "${workdir}/dynamic-page.log" 2>&1; then
+if PATH="${stubs}:${PATH}" "${KITCHEN_SINK}" produce --srcDir "${dyncase}/src" --ksFile "${dyncase}/src/production.json" --outDir "${dyncase}/www" > "${workdir}/dynamic-page.log" 2>&1; then
   if [ -e "${dyncase}/www/user-profile.html" ]; then
     echo "  FAIL produce must not render a dynamic page statically"
     failures=$((failures + 1))
@@ -316,11 +337,32 @@ if PATH="${stubs}:${PATH}" "${KITCHEN_SINK}" produce --srcDir "${dyncase}/src" -
   else
     echo "  ok   produce did not publish the .sql dataset as a raw file"
   fi
-  check_no_grep ": warning: " "${workdir}/dynamic-page.log"
+  leaked=$(grep -rlE 'KS-PRIVATE|admin-profile' "${dyncase}/www" || true; find "${dyncase}/www" -name '*admin-profile*')
+  if [ -n "${leaked}" ]; then
+    echo "  FAIL produce wrote something of the auth:required page or of a configuration file:"
+    sed 's/^/    /' <<< "${leaked}"
+    failures=$((failures + 1))
+  else
+    echo "  ok   produce wrote nothing of the auth:required page nor of the configuration files"
+  fi
+  check_file "${dyncase}/www/raw/fruits.json"
+  # the only warning is about the configuration file that is not the one in use
+  check_grep "staging.json: warning: not published" "${workdir}/dynamic-page.log"
+  grep -v "staging.json: warning: " "${workdir}/dynamic-page.log" > "${workdir}/dynamic-page-rest.log"
+  check_no_grep ": warning: " "${workdir}/dynamic-page-rest.log"
 else
   echo "  FAIL produce must succeed with a dynamic page present, last lines:"
   tail -n 20 "${workdir}/dynamic-page.log" | sed 's/^/    /'
   failures=$((failures + 1))
+fi
+
+sed -i 's/"auth":"required"/"auth":"requierd"/' "${dyncase}/src/admin-profile.cmark"
+echo "== dynamic page: an unknown auth value is rejected"
+if PATH="${stubs}:${PATH}" "${KITCHEN_SINK}" produce --srcDir "${dyncase}/src" --outDir "${dyncase}/www" > "${workdir}/dynamic-auth-typo.log" 2>&1; then
+  echo "  FAIL produce must reject an unknown auth value"
+  failures=$((failures + 1))
+else
+  check_grep 'admin-profile.cmark: unknown "auth" value' "${workdir}/dynamic-auth-typo.log"
 fi
 
 # 2. The project website, which exercises most section types.

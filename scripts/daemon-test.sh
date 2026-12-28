@@ -5,7 +5,8 @@
 # certificates, SNI, a fallback, and an /api reverse proxy), then serve and
 # multisite with ACME certificates (stored, no ACME server), then serve and
 # multisite behind a stub forward-auth service, then serve's refresh hook
-# (bearer token and signed GitHub deliveries), on local ports,
+# (bearer token and signed GitHub deliveries), then the sign-in of dynamic
+# pages (serve --dynamic) and what of them stays private, on local ports,
 # and runs scripts/daemon-check.sh against each of them. Where
 # scripts/smoke-test.sh looks at the files `produce` writes, this looks at what
 # the daemons answer over HTTP and HTTPS.
@@ -594,6 +595,267 @@ else
   sed 's/^/    /' "${workdir}/hook-nocmd.log"
   failures=$((failures + 1))
 fi
+
+# 7. serve --dynamic with a sign-in: a page with "auth":"required" is only for
+# signed-in users, and so is everything else in its source file. The site is
+# crawled without credentials (every URL the daemon lists, plus those the
+# datasets of the page would have) for a marker that only the protected page
+# holds. Passwords and secrets are throwaway examples.
+echo "== sign-in (serve --dynamic)"
+dyn="${workdir}/dynamic"
+"${KITCHEN_SINK}" init --dir "${dyn}" > /dev/null
+python3 - "${dyn}/library.db" << 'EOF_DB'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("CREATE TABLE books (title TEXT, owner TEXT)")
+db.executemany("INSERT INTO books VALUES (?, ?)", [("Emma", "alice"), ("Persuasion", "bob|ops")])
+db.commit()
+EOF_DB
+cat > "${dyn}/src/my-ledger.cmark" << 'EOF_PAGE'
+=base:build-info.json
+{"layout":"dynamic","publicationStatus":"Public","route":"/my/ledger","auth":"required"}
+
+=base:preamble.json
+{"author":"Example","title":"KS-PRIVATE title","date":"2026-01-01"}
+
+=base:topic.json
+{"topics":["private-topic"],"keywords":["KS-PRIVATE"]}
+
+=base:summary.cmark
+KS-PRIVATE summary #privatetag
+
+=base:dataset.json ledger
+{"note":"KS-PRIVATE json"}
+
+=base:dataset.csv rows
+KS-PRIVATE,csv
+
+=base:dataset.tramaj-json computed
+{ format: "json", contents: {note: "KS-PRIVATE tramaj"} }
+
+=generator:cmd.json
+{"cmd":"echo","args":["KS-PRIVATE generated"],"target":"private.txt"}
+
+=base:dataset.sql mine
+SELECT title FROM books WHERE owner = :user_id ORDER BY title
+
+=base:main-content.tramaj-doc
+.div(.p("Signed in as ", $ctx.request.user), .ul(map($ctx.datasets.mine, (b) => .li($b.title))))
+EOF_PAGE
+cat > "${dyn}/src/whoami.cmark" << 'EOF_PAGE'
+=base:build-info.json
+{"layout":"dynamic","publicationStatus":"Public","route":"/whoami/:id"}
+
+=base:dataset.json public-notes
+{"note":"public json"}
+
+=base:dataset.sql who
+SELECT coalesce(:user_id, 'nobody') AS name, :id AS id, coalesce(:color, 'no color') AS color
+
+=base:main-content.tramaj-doc
+.div(map($ctx.datasets.who, (w) => .p($w.name, "/", $w.id, "/", $w.color)))
+EOF_PAGE
+cat > "${dyn}/src/broken-query.cmark" << 'EOF_PAGE'
+=base:build-info.json
+{"layout":"dynamic","publicationStatus":"Public","route":"/broken"}
+
+=base:dataset.sql nope
+SELECT * FROM no_such_table
+
+=base:main-content.tramaj-doc
+.div("never")
+EOF_PAGE
+secret="throwaway-example-secret-0123456789"
+alice_hash=$("${KITCHEN_SINK}" hashpassword --password "example-password")
+# without --password, the password is read from the standard input
+bob_hash=$(printf 'example-password-2\n' | "${KITCHEN_SINK}" hashpassword 2> /dev/null || true)
+# dyn_config <cookieSecret> <users>: the configuration, with the sign-in
+dyn_config() {
+  jq --arg db "${dyn}/library.db" --arg s "$1" --argjson users "$2" --arg t "Site dynamic" \
+    '. + { title: $t, datasources: { main: { sqlite: $db } }, auth: { provider: { users: $users }, cookieSecret: $s } }' \
+    "${dyn}/src/kitchen-sink.json"
+}
+both_users=$(jq -n --arg a "${alice_hash}" --arg b "${bob_hash}" \
+  '[{ username: "alice", passwordHash: $a }, { username: "bob|ops", passwordHash: $b }]')
+only_bob=$(jq '.[1:]' <<< "${both_users}")
+# the configuration in use, and another one, both next to the sources
+dyn_config "${secret}" "${both_users}" > "${dyn}/production.json"
+cp "${dyn}/production.json" "${dyn}/src/production.json"
+cp "${dyn}/production.json" "${dyn}/src/staging.json"
+printf '{"fruit":"apple"}\n' > "${dyn}/src/fruits.json"
+
+ok() { echo "  ok   $1"; }
+fail() {
+  echo "  FAIL $1"
+  failures=$((failures + 1))
+}
+
+# dyn_expect <label> <expected code> <text the body must hold> <url> [curl args...]
+dyn_expect() {
+  local label=$1 expected=$2 text=$3 url=$4
+  shift 4
+  local code
+  code=$(curl -s -o "${workdir}/dyn-body" -w '%{http_code}' --max-time 20 "$@" "${url}" || true)
+  if [ "${code}" = "${expected}" ] && grep -aqF -- "${text}" "${workdir}/dyn-body"; then
+    ok "${label} (${code})"
+  else
+    fail "${label}: got ${code}, expected ${expected} with '${text}': $(head -c 200 "${workdir}/dyn-body")"
+  fi
+}
+
+# no_leak <label> <base url> [curl args...]: nothing of the protected page, nor
+# of a configuration file, is served to a visitor without credentials
+no_leak() {
+  local label=$1 url=$2
+  shift 2
+  local paths="${workdir}/dyn-paths" listed path leaks=0
+  curl -s --max-time 20 "$@" "${url}/json/paths.json" | jq -r '.paths[][0]' > "${paths}"
+  # DEV mode has its own list (a 404 otherwise)
+  curl -s --max-time 20 "$@" "${url}/dev/targets" | jq -r '.[]?' >> "${paths}" 2> /dev/null || true
+  listed=$(wc -l < "${paths}")
+  if [ "${listed}" -lt 20 ]; then fail "${label}: only ${listed} URLs listed"; fi
+  if grep -E 'ledger|private|production|staging' "${paths}" > "${workdir}/dyn-listed"; then
+    fail "${label}: URLs of the protected page or of a configuration are listed: $(sort -u "${workdir}/dyn-listed" | tr '\n' ' ')"
+  else
+    ok "${label}: the protected page's files are not listed"
+  fi
+  printf '%s\n' /my-ledger /my-ledger.html /my/ledger.html /my/ledger/ /json/my-ledger.cmark.json \
+    /text/my-ledger.cmark.text /raw/data/my-ledger.cmark__ledger1.json /raw/data/my-ledger.cmark__rows2.csv \
+    /raw/data/my-ledger.cmark__computed3.tramaj-json /raw/data/my-ledger.cmark__mine4.sql \
+    /gen/out/my-ledger.cmark__private.txt /topics/private-topic.html /topics/private-topic.atom \
+    /hashtags/privatetag.html /raw/production.json /raw/staging.json /raw/kitchen-sink.json >> "${paths}"
+  while read -r path; do
+    if curl -s --max-time 20 "$@" "${url}${path}" | grep -aqE 'KS-PRIVATE|my-ledger|privatetag|cookieSecret|throwaway-example-secret|pbkdf2-sha256'; then
+      echo "       leak: ${path}"
+      leaks=$((leaks + 1))
+    fi
+  done < <(sort -u "${paths}")
+  if [ "${leaks}" -eq 0 ]; then
+    ok "${label}: nothing of the protected page in $(sort -u "${paths}" | wc -l) URLs"
+  else
+    fail "${label}: ${leaks} URL(s) leak the protected page or the configuration"
+  fi
+}
+
+dyn_http=$(free_port)
+start serve-dynamic "${KITCHEN_SINK}" serve --srcDir "${dyn}/src" --ksFile "${dyn}/src/production.json" \
+  --servMode SERVE --httpPort "${dyn_http}" --dynamic
+dyn_url="http://127.0.0.1:${dyn_http}"
+if wait_http serve-dynamic "${dyn_url}/index.html"; then
+  run_check --title "Site dynamic" "${dyn_url}"
+  no_leak "serve SERVE --dynamic" "${dyn_url}"
+  dyn_expect "a page without auth keeps publishing its datasets" 200 "public json" "${dyn_url}/raw/data/whoami.cmark__public-notes1.json"
+  dyn_expect "an ordinary raw file is still published" 200 "apple" "${dyn_url}/raw/fruits.json"
+
+  dyn_expect "no credentials" 401 "authentication required" "${dyn_url}/my/ledger"
+  dyn_expect "wrong password" 401 "authentication required" "${dyn_url}/my/ledger" -u "alice:nope"
+  dyn_expect "alice signs in" 200 "<li>Emma</li>" "${dyn_url}/my/ledger" -u "alice:example-password" \
+    -c "${workdir}/alice.jar" -D "${workdir}/dyn-headers"
+  if grep -qi '^cache-control: no-store' "${workdir}/dyn-headers"; then
+    ok "the answer must not be cached"
+  else
+    fail "the protected answer has no Cache-Control: no-store"
+  fi
+  dyn_expect "alice's session" 200 "Signed in as alice" "${dyn_url}/my/ledger" -b "${workdir}/alice.jar"
+  dyn_expect "a user name with a | signs in" 200 "<li>Persuasion</li>" "${dyn_url}/my/ledger" -u "bob|ops:example-password-2" \
+    -c "${workdir}/bob.jar"
+  dyn_expect "... and keeps the session" 200 "Signed in as bob|ops" "${dyn_url}/my/ledger" -b "${workdir}/bob.jar"
+
+  # malformed credentials are no credentials, not an internal error
+  dyn_expect "a cookie that is not UTF-8" 401 "authentication required" "${dyn_url}/my/ledger" -H $'Cookie: ks_session=\xff\xfe.\xff'
+  dyn_expect "a cookie that is not a session" 401 "authentication required" "${dyn_url}/my/ledger" -H 'Cookie: ks_session=a.b; ;=;x'
+  dyn_expect "Basic credentials that are not UTF-8" 401 "authentication required" "${dyn_url}/my/ledger" \
+    -H "Authorization: Basic $(printf '\xff\xfe:\xff' | base64)"
+  dyn_expect "Basic credentials that are not base64" 401 "authentication required" "${dyn_url}/my/ledger" -H 'Authorization: Basic !!!'
+  dyn_expect "a malformed cookie on a public page" 200 "nobody/7" "${dyn_url}/whoami/7" -H $'Cookie: ks_session=\xff\xfe.\xff'
+
+  # :user_id is who signed in, whatever the query string says
+  dyn_expect "?user_id= does not sign in" 200 "nobody/7/red" "${dyn_url}/whoami/7?user_id=alice&color=red"
+  dyn_expect "?user%5Fid= neither" 200 "nobody/7" "${dyn_url}/whoami/7?user%5Fid=alice"
+  dyn_expect "a signed-in user on a public page" 200 "alice/7" "${dyn_url}/whoami/7?user_id=mallory" -b "${workdir}/alice.jar"
+
+  dyn_expect "a failing query" 500 "could not be rendered" "${dyn_url}/broken"
+  if grep -qE 'no_such_table|library.db|SQL' "${workdir}/dyn-body"; then
+    fail "the error page shows internal details: $(head -c 200 "${workdir}/dyn-body")"
+  else
+    ok "the error page shows no internal details"
+  fi
+  if grep -q "broken-query.cmark: error: .*no_such_table" "${workdir}/serve-dynamic.log"; then
+    ok "... and the log has them"
+  else
+    fail "the reason of the failing query is not in the log"
+  fi
+fi
+
+# a user taken out of the configuration has no session left, after a restart
+dyn_config "${secret}" "${only_bob}" > "${dyn}/only-bob.json"
+bob_http=$(free_port)
+start serve-only-bob "${KITCHEN_SINK}" serve --srcDir "${dyn}/src" --ksFile "${dyn}/only-bob.json" \
+  --servMode SERVE --httpPort "${bob_http}" --dynamic
+if wait_http serve-only-bob "http://127.0.0.1:${bob_http}/index.html"; then
+  dyn_expect "the session of a removed user" 401 "authentication required" "http://127.0.0.1:${bob_http}/my/ledger" -b "${workdir}/alice.jar"
+  dyn_expect "the session of a user who stays" 200 "Signed in as bob|ops" "http://127.0.0.1:${bob_http}/my/ledger" -b "${workdir}/bob.jar"
+fi
+
+dyn_dev=$(free_port)
+start dev-dynamic "${KITCHEN_SINK}" serve --srcDir "${dyn}/src" --ksFile "${dyn}/src/production.json" \
+  --servMode DEV --httpPort "${dyn_dev}" --dynamic
+if wait_http dev-dynamic "http://127.0.0.1:${dyn_dev}/index.html"; then
+  no_leak "serve DEV --dynamic" "http://127.0.0.1:${dyn_dev}"
+  # an edit that would make the page public by mistake keeps the previous site
+  sed -i 's/"auth":"required"/"auth":"Required"/' "${dyn}/src/my-ledger.cmark"
+  sleep 2
+  dyn_expect "a misspelled auth in a live edit" 401 "authentication required" "http://127.0.0.1:${dyn_dev}/my/ledger"
+  sed -i 's/"auth":"Required"/"auth":"required"/' "${dyn}/src/my-ledger.cmark"
+fi
+
+# without --dynamic the page does not exist, and still does not leak
+dyn_ms=$(free_port)
+jq -n --arg p "${dyn}/src" \
+  '{ services: [{ domain: "dyn.test", extraDomains: [], tls: []
+                , site: { tag: "KitchenSinkDirectorySource"
+                        , contents: { path: $p, metadata: { title: "Dyn", publishURL: "http://dyn.test" }, execRoot: null } }
+                , api: { tag: "NoProxying" } }]
+   , fallback: { tag: "FallbackWithOminousError" } }' > "${workdir}/sites-dyn.json"
+start multisite-dynamic "${KITCHEN_SINK}" multisite --configFile "${workdir}/sites-dyn.json" --httpPort "${dyn_ms}"
+if wait_http multisite-dynamic "http://127.0.0.1:${dyn_ms}/index.html"; then
+  no_leak "multisite" "http://127.0.0.1:${dyn_ms}" -H "Host: dyn.test"
+  dyn_expect "multisite: no dynamic page" 404 "not found" "http://127.0.0.1:${dyn_ms}/my/ledger" -H "Host: dyn.test"
+fi
+
+# refused_start <label> <message> <srcDir> <ksFile>: `serve --dynamic` stops at once
+refused_start() {
+  local log="${workdir}/refused.log"
+  if timeout 15 "${KITCHEN_SINK}" serve --srcDir "$3" --ksFile "$4" --servMode SERVE \
+    --httpPort "$(free_port)" --dynamic > "${log}" 2>&1; then
+    fail "$1 was accepted"
+  elif grep -qF -- "$2" "${log}"; then
+    ok "$1 is refused at start"
+  else
+    fail "$1: not refused with '$2', last lines of the log:"
+    tail -n 5 "${log}" | sed 's/^/    /'
+    echo
+  fi
+}
+for case in "empty|" "blank|      " "short|abc123" "placeholder|<output of: openssl rand -base64 32>"; do
+  dyn_config "${case#*|}" "${both_users}" > "${dyn}/bad-secret.json"
+  refused_start "a cookieSecret that is ${case%%|*}" "anybody could forge a session" "${dyn}/src" "${dyn}/bad-secret.json"
+done
+# bad_page <label> <message> <build-info>
+bad_page() {
+  rm -rf "${dyn}/bad-src"
+  cp -r "${dyn}/src" "${dyn}/bad-src"
+  printf '=base:build-info.json\n%s\n\n=base:main-content.tramaj-doc\n.div("x")\n' "$3" > "${dyn}/bad-src/bad-page.cmark"
+  refused_start "$1" "$2" "${dyn}/bad-src" "${dyn}/production.json"
+}
+bad_page 'the page setting "auth":"Required"' 'bad-page.cmark: unknown "auth" value' \
+  '{"layout":"dynamic","route":"/bad","auth":"Required"}'
+bad_page 'the page setting "auth":true' 'bad-page.cmark: the "auth" value is not a string' \
+  '{"layout":"dynamic","route":"/bad","auth":true}'
+bad_page '"auth":"required" without a route' 'bad-page.cmark: "auth":"required" only protects a dynamic page' \
+  '{"layout":"article","auth":"required"}'
+bad_page 'a protected page with an unreadable build-info' 'bad-page.cmark: the build-info section has an "auth" key but cannot be read' \
+  '{"layout":"dynamic","route":"/bad","auth":"required",}'
 
 if [ "${failures}" -ne 0 ]; then
   echo "daemon-test: ${failures} check(s) failed"

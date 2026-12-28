@@ -31,6 +31,7 @@ import Text.Feed.Export qualified as Export (textFeedWith)
 import Text.Feed.Types (Feed (AtomFeed))
 import Text.XML (def)
 
+import KitchenSink.Core.Access (withoutSignInArticles)
 import KitchenSink.Core.Assembler.Sections
 import KitchenSink.Core.Build.Site (articles, audioFiles, cssFiles, docFiles, dotSourceFiles, htmlFiles, images, jsFiles, rawFiles, videoFiles, webfontFiles)
 import KitchenSink.Core.Build.Target (DestinationLocation, ExecRoot, OutputPrefix, SourceLocation (..), Sourced (..), copyFrom, destination, destinationUrl, execCmd, runAssembler, summary)
@@ -160,8 +161,15 @@ siteDiagnostics site = concatMap articleDiagnostics site.articles
             $ generatorInstructions art
 
 siteTargets :: ExecRoot -> OutputPrefix -> MetaData -> Site -> [Target]
-siteTargets execRoot prefix extra site = allTargets
+siteTargets execRoot prefix extra wholeSite = allTargets
   where
+    -- An article that requires a sign-in is only ever served by
+    -- "KitchenSink.Engine.Dynamic", to a signed-in user. Everything below is
+    -- public, so it is dropped once, here: no dataset, generated file, JSON
+    -- or text rendering, listing, feed, graph or count is built from it.
+    site :: Site
+    site = withoutSignInArticles wholeSite
+
     urlPrefix :: UrlPrefix
     urlPrefix = extra.pathPrefix
 

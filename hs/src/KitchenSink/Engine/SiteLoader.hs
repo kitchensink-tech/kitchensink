@@ -1,10 +1,12 @@
 {-# LANGUAGE DeriveAnyClass #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 
-module KitchenSink.Engine.SiteLoader (module KitchenSink.Core.Build.Site, loadSite, LogMsg (..)) where
+module KitchenSink.Engine.SiteLoader (module KitchenSink.Core.Build.Site, loadSite, loadSiteExcept, LogMsg (..)) where
 
-import Control.Exception (throwIO)
+import Control.Exception (IOException, throwIO, try)
 import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as KeyMap
+import Data.ByteString qualified as ByteString
 import Data.ByteString.Lazy qualified as LByteString
 import Data.List qualified as List
 import Data.Map (Map)
@@ -13,13 +15,14 @@ import Data.Maybe (isJust)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text
 import Data.Text.IO qualified as Text
-import System.Directory (listDirectory)
+import System.Directory (canonicalizePath, listDirectory)
 import System.FilePath.Posix (dropExtension, takeExtension, takeFileName, (</>))
 import Text.Megaparsec (runParser)
+import System.IO (hPutStrLn, stderr)
 import Text.Mustache qualified as Mustache
 import Text.Parsec qualified as Parsec
-import Prelude (Integer, ioError, succ, userError, (&&), (||))
-import Control.Monad (foldM)
+import Prelude (Integer, id, ioError, succ, userError, (&&), (||))
+import Control.Monad (filterM, foldM, when)
 import qualified Tramaj.Ast
 import qualified Tramaj.Eval
 import Tramaj.Json (Json (..))
@@ -27,6 +30,7 @@ import qualified Tramaj.Json
 
 import Control.Monad.State
 
+import KitchenSink.Core.Access (AuthPolicy (..), articleAuthPolicy)
 import KitchenSink.Core.Build.Site
 import KitchenSink.Core.Build.Target
 import KitchenSink.Core.Section
@@ -64,8 +68,20 @@ loadArticle vars pathPrefix extras globalLibs trace path = do
     eart <- runParser (article extras path) path <$> Text.readFile path
     case eart of
         Left err -> throwIO err
-        Right art -> Sourced (FileSource path) <$> evalSections art
+        Right art -> do
+            loaded <- evalSections art
+            checkAccess loaded
+            pure $ Sourced (FileSource path) loaded
   where
+    -- A page its author meant to protect must never load as a public one:
+    -- only a dynamic page is served behind a sign-in.
+    checkAccess art = case articleAuthPolicy art of
+        Left err -> refuse (Text.unpack err)
+        Right Required
+            | not (isDynamicArticle art) ->
+                refuse "\"auth\":\"required\" only protects a dynamic page: its =base:build-info.json needs a \"route\" (and no unreadable field)"
+        Right _ -> pure ()
+    refuse err = ioError $ userError $ path <> ": " <> err
     env = EvalEnv path vars pathPrefix trace
     evalSections art = evalStateT (overSections (evalSection env) art) (newState (isDynamicArticle art) globalLibs)
 
@@ -395,8 +411,28 @@ loadSite ::
     (LogMsg ext -> IO ()) ->
     FilePath ->
     IO (Site ext)
-loadSite vars pathPrefix extras trace dir = do
-    paths <- listDirectory dir
+loadSite = loadSiteExcept []
+
+{- | Same as 'loadSite', ignoring some files of the directory wherever they are
+named from (relative or absolute path, symbolic link): the configuration file
+given with @--ksFile@ holds secrets and must not be published as a raw file.
+-}
+loadSiteExcept ::
+    [FilePath] ->
+    [(Text, Text)] ->
+    Text ->
+    [ExtraSectionType ext] ->
+    (LogMsg ext -> IO ()) ->
+    FilePath ->
+    IO (Site ext)
+loadSiteExcept excluded vars pathPrefix extras trace dir = do
+    excludedPaths <- traverse canonicalizePath excluded
+    let isPublishable p = do
+            canonical <- canonicalizePath (dir </> p)
+            if canonical `List.elem` excludedPaths
+                then pure False
+                else not <$> isSecretConfig (dir </> p)
+    paths <- filterM isPublishable =<< listDirectory dir
     globalLibs <- loadTemplatingLibraries trace extras (libraryPaths paths)
     Site
         <$> articlesM globalLibs paths
@@ -454,3 +490,24 @@ loadSite vars pathPrefix extras trace dir = do
     docsM paths =
         traverse (loadDocument trace)
             $ [dir </> p | p <- paths, takeExtension p `List.elem` [".pdf"]]
+
+{- | Whether a file is a site configuration with sign-in secrets, i.e. a
+@.json@ object with an @auth.cookieSecret@. A site can have several (one per
+environment, say) while a command is only told about the one it uses, so the
+others are recognized by their contents, reported, and never published.
+-}
+isSecretConfig :: FilePath -> IO Bool
+isSecretConfig path
+    | takeExtension path /= ".json" || takeFileName path == "kitchen-sink.json" = pure False
+    | otherwise = do
+        -- a file that cannot be read cannot be published either
+        contents <- either (\(_ :: IOException) -> "") id <$> try (ByteString.readFile path)
+        let secret = "cookieSecret" `ByteString.isInfixOf` contents && hasSecret (Aeson.decodeStrict contents)
+        when secret $ hPutStrLn stderr (path <> ": warning: not published, it holds an auth.cookieSecret")
+        pure secret
+  where
+    hasSecret (Just (Aeson.Object obj))
+        | Just (Aeson.Object auth) <- KeyMap.lookup "auth" obj = KeyMap.member "cookieSecret" auth
+    -- a configuration with a syntax error holds the same secrets
+    hasSecret Nothing = True
+    hasSecret _ = False

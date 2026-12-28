@@ -65,6 +65,7 @@ library
                  , KitchenSink.Layout.Blog.Metadata
                  , KitchenSink.Layout.Blog.SpecialArticles
                  , KitchenSink.Layout.Blog.ArticleTypes
+                 , KitchenSink.Core.Access
                  , KitchenSink.Core.Assembler
                  , KitchenSink.Core.Assembler.Base
                  , KitchenSink.Core.Assembler.Sections

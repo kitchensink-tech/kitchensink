@@ -10,9 +10,57 @@
   `KS_GIT_FETCH_TIMEOUT` (default `5m`), touches no file when there is no new
   commit, has `serve` reload after a commit that only deletes files, and never
   runs twice at once (a lock shared with the refresh hook).
+- `hashpassword` without `--password` asks for the password on the terminal
+  (not shown), or reads it from the first line of the standard input, so that it
+  need not be a command-line argument. `--password` still works.
+
+## Security
+
+- **The datasets of a page that requires a sign-in were public.** Of a dynamic
+  page with `"auth":"required"`, every dataset but the `.sql` ones was served
+  under `/raw/data/` and written by `produce`, the output of its generators was
+  under `/gen/out/`, and its title, topics and file names appeared in
+  `/json/*.json` and in the listings. Nothing of such a page is published any
+  more, by `serve`, `produce` or `multisite`, and its generators no longer run.
+  If you have such a page: `produce` does not delete what an earlier version
+  wrote, so remove those files from the output directory and the web server, and
+  consider what they held as disclosed.
+- The configuration file given with `--ksFile` is no longer published under
+  `/raw/` when it is inside `--srcDir`. Nor is any other `.json` file with an
+  `auth.cookieSecret`; a warning names it. If yours was published, change its
+  `cookieSecret` and passwords.
+- `?user_id=` in the query string no longer sets the `:user_id` parameter of a
+  dynamic page: it is the signed-in user, or `NULL`.
+- The error page of a dynamic page no longer shows the reason (SQL, path of the
+  database, configuration); the log has it.
+- The session of a user removed from the configuration ends when the daemon is
+  restarted, instead of lasting up to 24 hours.
+- The answers of a page that requires a sign-in carry `Cache-Control: no-store`.
+
+## Changed
+
+Sites without an `auth` key in a build-info section, nor in `kitchen-sink.json`,
+are not affected. The others may be refused where they were accepted:
+
+- `serve --dynamic` does not start with an `auth.cookieSecret` that is blank,
+  shorter than 16 characters, or a `<placeholder>`. A new secret ends the running
+  sessions.
+- The value of `auth` in a build-info section must be `"public"` or
+  `"required"`; any other one used to mean public without a warning, and is now
+  an error with the name of the file, for every command. `"auth":"required"` on
+  a page without a `route` (which was published for everybody), or in a
+  build-info section that cannot be read, is an error too. During a live reload,
+  such an error keeps the previous version of the site.
+- Library: `AuthPolicy` and `parseAuthPolicy` moved to the new
+  `KitchenSink.Core.Access` (still exported by `KitchenSink.Engine.Auth`), and
+  `parseAuthPolicy` returns an `Either`; `SiteLoader` gains `loadSiteExcept` and
+  `Auth` gains `checkAuthConfig`; the `HashPassword` action holds a `Maybe`.
 
 ## Fixed
 
+- Sign-in: a user name with a `|` gets a working session; a cookie or an
+  `Authorization` header that is not valid UTF-8 is ignored (a `401` on a
+  protected page) instead of causing a `500`.
 - `init` writes the current `navigation.css`: the styles of the site menu and
   footer (`menu` and `footer` in `kitchen-sink.json`) were missing from it.
   A site initialized earlier keeps its file: copy the rules from

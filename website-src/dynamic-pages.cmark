@@ -153,7 +153,8 @@ changing them.
 - `blobs` (optional, default `"base64"`): how `BLOB` columns reach the
   template, as base64 text, or as `null` with `"omit"`.
 - `auth` (optional, default `"public"`): `"required"` asks for a
-  [sign-in](#sign-in).
+  [sign-in](#sign-in). Any other value, such as `"Required"`, is an error: the
+  site does not load. So is `"required"` on a page without a `route`.
 
 A route matches on the exact number of segments: `/books/:id` answers
 `/books/2`, but neither `/books/2/` nor `/books/2/reviews`. Dynamic routes are
@@ -177,9 +178,10 @@ Values are always bound as text. Comparing with a column converts them as
 needed (`id = :id`), comparing with a computed value does not: write
 `count(*) > CAST(:min AS INTEGER)`.
 
-`:user_id` is the name of the signed-in user. **Only trust it on a page with
-`"auth":"required"`**: on a public page, for a visitor who is not signed in, it
-is an ordinary parameter that `?user_id=alice` sets.
+`:user_id` is the name of the signed-in user, and `NULL` for a visitor who is
+not signed in: `?user_id=alice` in the query string does not set it. Do not
+name a route parameter `:user_id`: on a public page it would take its value from
+the path, for a visitor who is not signed in.
 
 # The template
 
@@ -206,8 +208,8 @@ section does: only `.sql` datasets are in `$ctx.datasets`, `$ctx.vars` and
 `$ctx.pathPrefix` are empty, and libraries cannot be imported.
 
 A row that does not exist is not an error: `/books/99` answers `200` with an
-empty `<div>`. A template or a query that fails answers `500` with the error
-message as text.
+empty `<div>`. A template or a query that fails answers `500` with a fixed
+text; the reason is in the log of the daemon (standard error).
 
 # Sign-in
 
@@ -215,14 +217,15 @@ A page whose build-info says `"auth":"required"` is served only to the users
 listed in `kitchen-sink.json`. Hash a password for each of them:
 
 ```console
-$ read -rs PASSWORD
-$ kitchen-sink hashpassword --password "$PASSWORD"
+$ kitchen-sink hashpassword
+Password:
 pbkdf2-sha256$210000$<salt>$<digest>
 ```
 
-`--password` is the only way to pass the password. `read -rs` keeps it out of
-the shell's history, but other users of the machine can see the arguments of a
-running command: run it on a machine you trust.
+The password is not shown while you type it. In a script, give it as the first
+line of the standard input. `--password "<password>"` works too, but other users
+of the machine can see the arguments of a running command, and the shell keeps
+them in its history.
 
 Then add an `auth` key next to `datasources`:
 
@@ -259,33 +262,45 @@ a password (HTTP Basic). With curl:
 - A successful sign-in sets a `ks_session` cookie, valid for 24 hours, so that
   the password is not checked on every request. It holds the user name and an
   expiry date, readable by whoever has the cookie, and a signature made with
-  `cookieSecret`. It is `HttpOnly` and `SameSite=Strict`, and `Secure` when
+  `cookieSecret`. A cookie or an `Authorization` header that is malformed counts
+  as none. The cookie is `HttpOnly` and `SameSite=Strict`, and `Secure` when
   Kitchen-Sink itself received the request over TLS.
-- Whoever knows `cookieSecret` can sign in as anybody. Nothing checks its
-  strength, and even an empty one is accepted: use a long random value, and a
-  different one for each site.
+- Whoever knows `cookieSecret` can sign in as anybody. `serve --dynamic` refuses
+  to start when it is empty, shorter than 16 characters, or a `<placeholder>`;
+  nothing else checks its strength. Use a long random value, and a different one
+  for each site.
+- A user name can hold any character but `:`, which HTTP Basic reserves.
+- The answers of a protected page carry `Cache-Control: no-store`, so that no
+  proxy or CDN keeps one user's page for the next.
 - `kitchen-sink.json` now holds secrets. Do not commit it to a public
   repository, and keep it readable by the daemon only. A file of that name is
-  never published. If you use `--ksFile` with another name, keep that file
-  **outside** `--srcDir`: any other `.json` file in there is published under
-  `/raw/`.
+  never published, nor is the file given with `--ksFile`, nor any other `.json`
+  file with a `cookieSecret` in an `auth` object (a warning names it). Files with
+  another extension, such as a `.txt` copy, are published: the safest place for
+  a configuration with another name is still **outside** `--srcDir`.
 
 # What sign-in does and does not protect
 
-`"auth":"required"` protects the answer of one route: its queries and its
-template do not run without a valid user. It does not protect:
+`"auth":"required"` protects one page: its queries and its template do not run
+without a valid user, and nothing else of its source file is published, with or
+without `--dynamic`, by `serve`, `produce` and `multisite` alike. Its datasets
+are not under `/raw/data/`, its generators do not run, and the page is absent
+from `/json/`, `/text/`, the topic and hashtag listings, the feeds and the site
+graph.
+
+Earlier versions (0.4.0.0) did publish the datasets of such a page. Files already
+written by `produce` stay where they are: delete them from the output directory
+and from the web server, and consider what they held as public.
+
+It does not protect:
 
 - **The rest of the site.** Static pages, images, the `/api` proxy, `/status`,
   `/metrics` and, in `DEV` mode, the `/dev` routes stay public, and so does
-  every dynamic page without the key. Any other value than exactly
-  `"required"`, such as a typo or `"Required"`, means public, without a
-  warning.
-- **What is written in the page's source file, beyond the SQL and the
-  template.** A `.json` or `.csv` dataset of a protected page is published under
-  `/raw/data/` for everybody, by `serve` and `produce` alike, and
-  `/json/paths.json` lists its address. The names of the page's source file and
-  datasets show up in the site's public JSON files too. Keep private data in the
-  database.
+  every dynamic page without the key, datasets included: a `.json` or `.csv`
+  dataset of a public dynamic page is under `/raw/data/`.
+- **Other files.** An image, a `.csv` file or anything else next to the page in
+  the source directory is published as usual, even when only a protected page
+  links to it.
 - **The password on its way.** HTTP Basic sends it as is: use HTTPS
   (`--tlsCertFile` and `--tlsKeyFile`, or [ACME](/features.html#automatic-https-acme)).
   Behind a proxy that terminates TLS, the cookie is not marked `Secure`.
@@ -294,9 +309,10 @@ template do not run without a valid user. It does not protect:
 - **One user's rows from another.** There are no roles: every listed user can
   open every protected page. Filter with `:user_id` in the SQL.
 
-There is no sign-out. Removing a user or changing a password does not end
-sessions either: a cookie already given out works until it expires. To end every
-session, change `cookieSecret` and restart the daemon.
+There is no sign-out: a cookie works until it expires, also after the password
+is changed. Removing a user from `kitchen-sink.json` ends their sessions once
+the daemon is restarted. To end every session, change `cookieSecret` and restart
+the daemon.
 
 # With forward authentication
 
@@ -322,13 +338,11 @@ set `$ctx.request.user` or `:user_id`.
 - **No layout.** The template writes the whole page, and has no way to write a
   `<!DOCTYPE html>`: browsers use their quirks mode.
 - **Not listed.** Dynamic pages are absent from the site's feed and sitemap:
-  link to them from your other pages. Do not give them a `=base:topic.json`
-  section: the topic listings then link to a static `.html` page that does not
+  link to them from your other pages. Do not give a public one a
+  `=base:topic.json` section: the topic listings then link to a static `.html` page that does not
   exist, and the feed of that topic fails (`produce` reports the error and
   exits with a failure).
 - **No auto-reload** in `DEV` mode: the script is not added to the page. The
   sources are reloaded all the same.
-- **Error messages are shown to visitors**, with details such as the path of the
-  database.
 - **No caching**: every request opens the database and runs all the queries of
   the page, one after the other, without a time limit.

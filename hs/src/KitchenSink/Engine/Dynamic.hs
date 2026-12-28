@@ -22,8 +22,9 @@ subset: GET-only (no forms\/POST\/redirects), a single datasource named
 recorded as deferred follow-ups, not silently missing.
 
 A page's build-info may set @\"auth\":\"required\"@ to require a caller
-identity before any dataset runs (default, and any other value, is
-@\"public\"@) -- see "KitchenSink.Engine.Auth" for how identity is
+identity before any dataset runs (the default is @\"public\"@; any other value
+fails the loading of the site, see "KitchenSink.Core.Access") -- see
+"KitchenSink.Engine.Auth" for how identity is
 established (HTTP Basic against the @config@ credential provider, backed by
 a signed session cookie) and 'DynamicOptions' for how it is wired in from
 @kitchen-sink.json@'s @auth@ stanza.
@@ -45,6 +46,7 @@ module KitchenSink.Engine.Dynamic (
 ) where
 
 import Control.Exception (SomeException, bracket, throwIO, try)
+import Data.ByteString (ByteString)
 import Data.ByteString.Base64 qualified as Base64
 import Data.ByteString.Lazy qualified as LByteString
 import Data.Int (Int64)
@@ -57,10 +59,13 @@ import Data.Text.Encoding qualified as Text
 import Tramaj.Json (Json (..))
 import Database.SQLite3 (ColumnIndex (..), Database, ParamIndex (..), SQLData (..), SQLOpenFlag (..), SQLVFS (..), Statement, StepResult (..))
 import Database.SQLite3 qualified as SQLite3
+import Data.Text.Encoding.Error (lenientDecode)
 import Network.HTTP.Types (status200, status500)
 import Network.Wai qualified as Wai
+import System.IO (hPutStrLn, stderr)
 import Prelude (id, toInteger, (&&), (+), (-), (>=), (||))
 
+import KitchenSink.Core.Access (AuthPolicy (..), articleAuthPolicy)
 import KitchenSink.Core.Assembler (runAssembler)
 import KitchenSink.Core.Assembler.Sections.Json (json)
 import KitchenSink.Core.Assembler.Sections.Primitives (getSection, getSections, isBuildInfo, isDataset, isMainContent)
@@ -68,7 +73,7 @@ import KitchenSink.Core.Build.Site (Article, Site (..))
 import KitchenSink.Core.Build.Target (SourceLocation (..), Sourced (..))
 import KitchenSink.Core.Section (BuildInfoData (..), Format (..), Section (..), SectionType (Dataset))
 import KitchenSink.Core.Section.Parser (extract)
-import KitchenSink.Engine.Auth (AuthPolicy (..), Identity (..), identityFromRequest, parseAuthPolicy, setSessionCookieHeader, unauthorizedResponse)
+import KitchenSink.Engine.Auth (Identity (..), identityFromRequest, setSessionCookieHeader, unauthorizedResponse)
 import KitchenSink.Engine.Config (AuthConfig, Config (..), DatasourceConfig (..))
 import KitchenSink.Engine.Templating qualified as Templating
 import KitchenSink.Prelude
@@ -149,7 +154,8 @@ extractDynamicPage path art = do
             { dynRoute = parseRoute r
             , dynRowCap = maybe defaultRowCap id (rowCap binfo)
             , dynBlobMode = parseBlobMode (blobs binfo)
-            , dynAuthPolicy = parseAuthPolicy binfo.auth
+            , -- a policy that cannot be read already failed the loading
+              dynAuthPolicy = either (const Required) id (articleAuthPolicy art)
             , dynDatasets = sqlDatasets
             , dynMainContent = mainBody
             , dynSourcePath = path
@@ -189,10 +195,10 @@ dynamicMiddleware opts readSite fallback req resp
         case lookupDynamicPage site (Wai.pathInfo req) of
             Nothing -> fallback req resp
             Just (pg, params) -> case Map.lookup "main" (dynDatasources opts) of
-                Nothing -> resp $ Wai.responseLBS status500 [("content-type", "text/plain")] "dynamic page requested but no \"main\" datasource is configured (kitchen-sink.json: datasources.main.sqlite)"
+                Nothing -> resp =<< internalError pg "no \"main\" datasource is configured (kitchen-sink.json: datasources.main.sqlite)"
                 Just dsCfg -> case (dynAuthPolicy pg, dynAuth opts) of
                     (Required, Nothing) ->
-                        resp $ Wai.responseLBS status500 [("content-type", "text/plain")] "dynamic page requires auth (\"auth\":\"required\") but kitchen-sink.json has no \"auth\" stanza configured"
+                        resp =<< internalError pg "the page has \"auth\":\"required\" but kitchen-sink.json has no \"auth\" stanza"
                     (policy, mAuthCfg) -> do
                         (mIdent, mFreshCookie) <- case mAuthCfg of
                             Just authCfg -> identityFromRequest authCfg req
@@ -201,7 +207,7 @@ dynamicMiddleware opts readSite fallback req resp
                             then resp unauthorizedResponse
                             else do
                                 response <- respondDynamic dsCfg pg params mIdent req
-                                resp (attachFreshCookie (Wai.isSecure req) mFreshCookie response)
+                                resp (forbidCaching policy (attachFreshCookie (Wai.isSecure req) mFreshCookie response))
 
 -- | Adds a @Set-Cookie@ header for a freshly-minted session (see
 -- 'KitchenSink.Engine.Auth.identityFromRequest') onto an otherwise-finished
@@ -212,6 +218,12 @@ attachFreshCookie _ Nothing response = response
 attachFreshCookie secure (Just signedValue) response =
     Wai.mapResponseHeaders (setSessionCookieHeader secure signedValue :) response
 
+-- | A page that requires a sign-in is for one user: no cache on the way (a
+-- CDN, a reverse proxy) may keep it for the next one.
+forbidCaching :: AuthPolicy -> Wai.Response -> Wai.Response
+forbidCaching Public = id
+forbidCaching Required = Wai.mapResponseHeaders (("Cache-Control", "no-store") :)
+
 lookupDynamicPage :: (Eq ext) => Site ext -> [Text] -> Maybe (DynamicPage, Map Text Text)
 lookupDynamicPage site segs =
     List.foldr (\pg acc -> maybe acc (\ps -> Just (pg, ps)) (matchRoute (dynRoute pg) segs)) Nothing (findDynamicPages site)
@@ -220,19 +232,28 @@ newtype DynamicPageError = DynamicPageError Text
     deriving (Show)
 instance Exception DynamicPageError
 
+-- | The 500 answer of a page that cannot be rendered. The reason goes to the
+-- log only: it can hold file paths, SQL or pieces of the configuration.
+internalError :: DynamicPage -> String -> IO Wai.Response
+internalError pg reason = do
+    hPutStrLn stderr (dynSourcePath pg <> ": error: dynamic page: " <> reason)
+    pure $ Wai.responseLBS status500 [("content-type", "text/plain; charset=utf-8")] "internal error: this page could not be rendered"
+
 respondDynamic :: DatasourceConfig -> DynamicPage -> Map Text Text -> Maybe Identity -> Wai.Request -> IO Wai.Response
 respondDynamic dsCfg pg routeParams mIdent req = do
     outcome <- try (renderDynamicPage dsCfg pg routeParams mIdent req)
-    pure $ case outcome of
+    case outcome of
         Right html ->
-            Wai.responseLBS status200 [("content-type", "text/html; charset=utf-8")] (LByteString.fromStrict $ Text.encodeUtf8 html)
+            pure $ Wai.responseLBS status200 [("content-type", "text/html; charset=utf-8")] (LByteString.fromStrict $ Text.encodeUtf8 html)
         Left (e :: SomeException) ->
-            Wai.responseLBS status500 [("content-type", "text/plain; charset=utf-8")] (LByteString.fromStrict $ Text.encodeUtf8 $ "dynamic page error: " <> Text.pack (show e))
+            internalError pg (show e)
 
 renderDynamicPage :: DatasourceConfig -> DynamicPage -> Map Text Text -> Maybe Identity -> Wai.Request -> IO Text
 renderDynamicPage dsCfg pg routeParams mIdent req =
     bracket (openReadOnly (sqlite dsCfg)) SQLite3.close $ \db -> do
-        let bindings = maybe id (\(Identity u) -> Map.insert "user_id" u) mIdent (Map.union routeParams (queryMap req))
+        -- "user_id" is who signed in: the query string cannot set it
+        let requestParams = Map.union routeParams (Map.delete "user_id" (queryMap req))
+        let bindings = maybe id (\(Identity u) -> Map.insert "user_id" u) mIdent requestParams
         datasetPairs <-
             traverse
                 (\(name, sqlText) -> (,) name <$> runDataset db (dynRowCap pg) (dynBlobMode pg) bindings sqlText)
@@ -253,8 +274,8 @@ requestContext :: Wai.Request -> Map Text Text -> Maybe Identity -> Json
 requestContext req params mIdent =
     JObject
         $ Map.fromList
-            [ ("method", JString (Text.decodeUtf8 (Wai.requestMethod req)))
-            , ("path", JString (Text.decodeUtf8 (Wai.rawPathInfo req)))
+            [ ("method", JString (decodeLenient (Wai.requestMethod req)))
+            , ("path", JString (decodeLenient (Wai.rawPathInfo req)))
             , ("params", strings params)
             , ("query", strings (queryMap req))
             , ("form", JObject Map.empty) -- GET-only in this first cut; see module docs
@@ -267,15 +288,19 @@ requestContext req params mIdent =
 queryMap :: Wai.Request -> Map Text Text
 queryMap req =
     Map.fromList
-        [ (Text.decodeUtf8 k, maybe "" Text.decodeUtf8 v)
+        [ (decodeLenient k, maybe "" decodeLenient v)
         | (k, v) <- Wai.queryString req
         ]
+
+-- | What a visitor sends need not be UTF-8: replace the bytes that are not.
+decodeLenient :: ByteString -> Text
+decodeLenient = Text.decodeUtf8With lenientDecode
 
 cookieMap :: Wai.Request -> Map Text Text
 cookieMap req =
     case List.lookup "Cookie" (Wai.requestHeaders req) of
         Nothing -> Map.empty
-        Just raw -> Map.fromList $ fmap parseOne $ List.filter (not . Text.null) $ fmap Text.strip $ Text.splitOn ";" (Text.decodeUtf8 raw)
+        Just raw -> Map.fromList $ fmap parseOne $ List.filter (not . Text.null) $ fmap Text.strip $ Text.splitOn ";" (decodeLenient raw)
   where
     parseOne kv = let (k, v) = Text.breakOn "=" kv in (k, Text.drop 1 v)
 

@@ -44,7 +44,8 @@ run cmd = do
     let kitchensinkFilePath = kitshenSinkJsonFilePath cmd.srcDir cmd.ksFile
     serveMetadata <- loadMetadata kitchensinkFilePath
     let handleLoadSite =
-            loadSite
+            loadSiteExcept
+                [kitchensinkFilePath]
                 cmd.variables
                 serveMetadata.pathPrefix
                 (extraSectiontypes Blog.layout)

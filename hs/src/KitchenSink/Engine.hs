@@ -7,8 +7,12 @@ module KitchenSink.Engine where
 
 import Options.Generic
 
+import Control.Exception (IOException, bracket_, try)
+import Control.Monad (when)
+import Data.ByteString.Char8 qualified as ByteString
 import Data.Maybe (isJust, isNothing)
 import Data.Text as Text
+import Data.Text.Encoding qualified as Text
 import KitchenSink.Engine.Acme qualified as Acme
 import KitchenSink.Engine.Auth (hashPassword)
 import KitchenSink.Engine.ForwardAuth (ForwardAuthConfig (..))
@@ -20,7 +24,7 @@ import KitchenSink.Engine.RefreshHook (RefreshHookConfig (..))
 import KitchenSink.Engine.Serve qualified as Serve
 import KitchenSink.Prelude
 import System.Exit (exitFailure)
-import System.IO (hPutStrLn, stderr)
+import System.IO (hFlush, hIsTerminalDevice, hPutStr, hPutStrLn, hSetEcho, stderr, stdin)
 import Prelude ((&&), (||))
 
 data Action
@@ -81,7 +85,7 @@ data Action
         , acmeChallenge :: Maybe Text <?> "ACME challenge type: tls-alpn-01 (default; answered on HTTPS port 443) | http-01 (answered on HTTP port 80, then the HTTP port's default)"
         }
     | HashPassword
-        { password :: Text <?> "plaintext password to hash for kitchen-sink.json's auth.provider.users[].passwordHash (see KitchenSink.Engine.Auth)"
+        { password :: Maybe Text <?> "plaintext password to hash for kitchen-sink.json's auth.provider.users[].passwordHash (default: asked for on the terminal, or read from the first line of the standard input)"
         }
     deriving (Generic, Show)
 
@@ -118,9 +122,27 @@ defaultMain = do
             let (a', b', c', d', e', f') = coerce (a, b, c, d, e, f)
              in MultiSite.run (MultiSite.Args a' (parseVars (coerce vars)) b' c' d' e' f' (acmeOptions contacts dir state chal))
         HashPassword a -> do
-            hashed <- hashPassword (coerce a)
+            plaintext <- maybe readPassword pure (unHelpful a)
+            hashed <- hashPassword plaintext
             putStrLn (Text.unpack hashed)
   where
+    -- off the command line, which other users of the machine can see
+    readPassword :: IO Text
+    readPassword = do
+        interactive <- hIsTerminalDevice stdin
+        when interactive $ hPutStr stderr "Password: " >> hFlush stderr
+        line <- try @IOException (if interactive then withoutEcho (ByteString.hGetLine stdin) else ByteString.hGetLine stdin)
+        when interactive $ hPutStrLn stderr ""
+        case fmap Text.decodeUtf8' line of
+            Right (Right pwd) | not (Text.null (stripCR pwd)) -> pure (stripCR pwd)
+            _ -> do
+                hPutStrLn stderr "hashpassword: no password given (or not UTF-8 text)"
+                exitFailure
+
+    stripCR = Text.dropWhileEnd (== '\r')
+
+    withoutEcho = bracket_ (hSetEcho stdin False) (hSetEcho stdin True)
+
     acmeOptions contacts dir state chal = Acme.AcmeOptions (coerce dir) (coerce contacts) (coerce state) (coerce chal)
 
     parseVars :: [Text] -> [(Text, Text)]

@@ -38,6 +38,9 @@ module KitchenSink.Engine.Auth (
     verifySession,
     setSessionCookieHeader,
 
+    -- * configuration check
+    checkAuthConfig,
+
     -- * request-side auth
     authenticateConfigProvider,
     parseBasicAuthHeader,
@@ -61,21 +64,11 @@ import Data.Time.Clock.POSIX (getPOSIXTime)
 import Network.HTTP.Types (Header, status401)
 import Network.Wai (Request)
 import Network.Wai qualified as Wai
-import Prelude (Integer, reads, round, (+), (>=))
+import Prelude (Integer, reads, round, (&&), (+), (<), (>), (>=))
 
+import KitchenSink.Core.Access (AuthPolicy (..), parseAuthPolicy)
 import KitchenSink.Engine.Config (AuthConfig (..), AuthProviderConfig (..), AuthUser (..))
 import KitchenSink.Prelude
-
--- | A dynamic page's access policy, from @=base:build-info.json@'s @auth@
--- field. Absent or unrecognized values fall back to 'Public', same
--- forward-compatible convention as an unknown @layout@ elsewhere in this
--- codebase.
-data AuthPolicy = Public | Required
-    deriving (Show, Eq)
-
-parseAuthPolicy :: Maybe Text -> AuthPolicy
-parseAuthPolicy (Just "required") = Required
-parseAuthPolicy _ = Public
 
 -- | The authenticated caller of a dynamic-page request. Only a username
 -- today (the @config@ provider has no other attributes); exposed to
@@ -134,7 +127,7 @@ encodeHash iters salt digest =
 decodeHash :: Text -> Maybe (Int, ByteString, ByteString)
 decodeHash t = case Text.splitOn "$" t of
     ["pbkdf2-sha256", itersTxt, saltTxt, digestTxt] -> do
-        iters <- readMaybeInt itersTxt
+        iters <- List.find (> 0) (readMaybeInt itersTxt)
         salt <- hush (Base64.decode (Text.encodeUtf8 saltTxt))
         digest <- hush (Base64.decode (Text.encodeUtf8 digestTxt))
         pure (iters, salt, digest)
@@ -173,7 +166,7 @@ encodeSession secret payload =
 
 -- | Verifies a session cookie value against 'secret', returning the
 -- 'Identity' iff the signature checks out (constant time) and it hasn't
--- expired.
+-- expired. Whether that user still exists is for the caller to check.
 verifySession :: Text -> Text -> IO (Maybe Identity)
 verifySession secret cookieValue = case Text.splitOn "." cookieValue of
     [payloadTxt, sigTxt] -> case (hush (Base64URL.decodeUnpadded (Text.encodeUtf8 payloadTxt)), hush (Base64URL.decodeUnpadded (Text.encodeUtf8 sigTxt))) of
@@ -188,11 +181,12 @@ verifySession secret cookieValue = case Text.splitOn "." cookieValue of
     _ -> pure Nothing
 
 checkExpiry :: Integer -> ByteString -> Maybe Identity
-checkExpiry now payload = case Text.splitOn "|" (Text.decodeUtf8 payload) of
-    [username, expiryTxt] -> do
-        expiry <- readMaybeInteger expiryTxt
-        if expiry >= now then Just (Identity username) else Nothing
-    _ -> Nothing
+checkExpiry now payload = do
+    -- the last "|" is the separator: a user name may hold others
+    (prefix, expiryTxt) <- Text.breakOnEnd "|" <$> decodeUtf8Maybe payload
+    username <- Text.stripSuffix "|" prefix
+    expiry <- readMaybeInteger expiryTxt
+    if expiry >= now then Just (Identity username) else Nothing
   where
     readMaybeInteger :: Text -> Maybe Integer
     readMaybeInteger t = case [n | (n, "") <- reads (Text.unpack t)] of
@@ -217,6 +211,30 @@ setSessionCookieHeader secure signedValue =
     )
 
 --------------------------------------------------------------------------------
+-- configuration check
+
+-- | The fewest characters a @cookieSecret@ may have. Whoever holds a session
+-- cookie can try secrets against its signature offline, so a short one is as
+-- good as none.
+minimumCookieSecretLength :: Int
+minimumCookieSecretLength = 16
+
+-- | Why an @auth@ stanza cannot be used, if so: a @cookieSecret@ that is
+-- blank, too short, or still a @\<placeholder\>@ would let anybody forge a
+-- session.
+checkAuthConfig :: AuthConfig -> Either Text ()
+checkAuthConfig cfg
+    | Text.null secret = Left ("auth.cookieSecret is empty" <> advice)
+    | Text.length secret < minimumCookieSecretLength =
+        Left ("auth.cookieSecret is shorter than " <> Text.pack (show minimumCookieSecretLength) <> " characters" <> advice)
+    | Text.isPrefixOf "<" secret && Text.isSuffixOf ">" secret =
+        Left ("auth.cookieSecret is still a placeholder" <> advice)
+    | otherwise = Right ()
+  where
+    secret = Text.strip cfg.cookieSecret
+    advice = ": anybody could forge a session. Use a long random value, e.g. the output of: openssl rand -base64 32"
+
+--------------------------------------------------------------------------------
 -- config provider
 
 -- | Checks a username\/password pair against the @config@ provider's user
@@ -227,26 +245,35 @@ authenticateConfigProvider (ConfigProvider us) user pass =
         Just u | verifyPassword pass u.passwordHash -> Just (Identity user)
         _ -> Nothing
 
+-- | Whether the @config@ provider (still) lists a user.
+knowsUser :: AuthProviderConfig -> Identity -> Bool
+knowsUser (ConfigProvider us) (Identity user) = List.any (\u -> u.username == user) us
+
+decodeUtf8Maybe :: ByteString -> Maybe Text
+decodeUtf8Maybe = hush . Text.decodeUtf8'
+
 -- | Parses an @Authorization: Basic <base64(user:pass)>@ header value.
+-- 'Nothing' for a malformed one, including credentials that are not UTF-8.
 parseBasicAuthHeader :: ByteString -> Maybe (Text, Text)
 parseBasicAuthHeader h = do
     rest <- BS.stripPrefix "Basic " h
     decoded <- hush (Base64.decode rest)
     let (userBs, rest') = BS.break (== 58 {- ':' -}) decoded
     passBs <- BS.stripPrefix ":" rest'
-    pure (Text.decodeUtf8 userBs, Text.decodeUtf8 passBs)
+    (,) <$> decodeUtf8Maybe userBs <*> decodeUtf8Maybe passBs
 
 -- | Tries the session cookie first, then the @Authorization@ header,
 -- against the given 'AuthConfig'. The second result is 'Just' a fresh
 -- signed session cookie iff identity came from a freshly-presented Basic
 -- credential (so the caller can set it on the response) -- 'Nothing' when
 -- identity came from an already-valid cookie (nothing to refresh) or there
--- is no identity at all.
+-- is no identity at all. A valid cookie of a user the configuration no longer
+-- lists is no identity.
 identityFromRequest :: AuthConfig -> Request -> IO (Maybe Identity, Maybe Text)
 identityFromRequest cfg req = case cookieValue of
     Just v -> do
         mIdent <- verifySession cfg.cookieSecret v
-        case mIdent of
+        case List.find (knowsUser cfg.provider) mIdent of
             Just ident -> pure (Just ident, Nothing)
             Nothing -> viaBasic
     Nothing -> viaBasic
@@ -264,13 +291,15 @@ identityFromRequest cfg req = case cookieValue of
         raw <- List.lookup "Cookie" (Wai.requestHeaders req)
         List.lookup sessionCookieName (parseCookieHeader raw)
 
+-- | The cookies of a request; one whose value is not UTF-8 is left out.
 parseCookieHeader :: ByteString -> [(ByteString, Text)]
 parseCookieHeader raw =
-    [ (k, Text.decodeUtf8 (BS.drop 1 v))
+    [ (k, value)
     | kv <- BS.split 59 {- ';' -} raw
     , let trimmed = BS.dropWhile (== 32 {- ' ' -}) kv
     , let (k, v) = BS.break (== 61 {- '=' -}) trimmed
     , not (BS.null v)
+    , Just value <- [decodeUtf8Maybe (BS.drop 1 v)]
     ]
 
 -- | 401 response with a @WWW-Authenticate: Basic@ challenge, for a
