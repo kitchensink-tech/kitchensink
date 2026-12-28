@@ -58,12 +58,12 @@ bash scaffolding/sourcedir.sh site-source  # scaffold a fresh source tree
 bash scripts/test-scaffold.sh              # scaffold + serve (manual check in a browser)
 bash scripts/smoke-test.sh                 # produce a fresh scaffold + website-src, check outputs
 bash scripts/daemon-test.sh                # serve SERVE/DEV + multisite (TLS/SNI, /api proxy) on local ports, HTTP checks
-bash scripts/podman-smoke-test.sh          # build the deploy/podman image, run it on a local site repo (with/without oauth2-proxy)
+bash scripts/podman-smoke-test.sh          # build the deploy/podman image, run it on a local site repo (with/without oauth2-proxy, periodic pull)
 bash scripts/build-js-components.sh        # rebuild purs widgets into website-src/*.js
 bash scripts/import-scaffold.sh            # copy website-src css/js back into scaffolding/
 ```
 
-There is **no cabal test suite**. Verification is `cabal build` (warnings are errors), then `bash scripts/smoke-test.sh`, which runs `produce` on a freshly `init`-ed site and on `website-src/` in a temp dir and checks the main outputs (the LLM and dev-server generators in `website-src/` are stubbed; `KITCHEN_SINK=<binary>` skips the cabal build, `KEEP_SMOKE_OUTPUT=1` keeps the outputs). Changes to the serving path (`Serve`, `MultiSite`, `OnTheFly`, `Api`/`Handlers`) also run `bash scripts/daemon-test.sh`, which starts `serve` (SERVE and DEV) and `multisite` (two hosts with their own certificates, SNI, an `/api` proxy, the fallback) and runs `scripts/daemon-check.sh` against each; `daemon-check.sh` only needs an address, so it also checks a remote deployment (e.g. one salmon provisioned). For HTML/CSS changes, also run `serve --servMode DEV` against `website-src/`.
+There is **no cabal test suite**. Verification is `cabal build` (warnings are errors), then `bash scripts/smoke-test.sh`, which runs `produce` on a freshly `init`-ed site and on `website-src/` in a temp dir and checks the main outputs (the LLM and dev-server generators in `website-src/` are stubbed; `KITCHEN_SINK=<binary>` skips the cabal build, `KEEP_SMOKE_OUTPUT=1` keeps the outputs). Changes to the serving path (`Serve`, `MultiSite`, `OnTheFly`, `Api`/`Handlers`) also run `bash scripts/daemon-test.sh`, which starts `serve` (SERVE and DEV) and `multisite` (two hosts with their own certificates, SNI, an `/api` proxy, the fallback), then both with stored ACME certificates and behind a stub forward-auth service, and `serve`'s refresh hook, and runs `scripts/daemon-check.sh` against each; `daemon-check.sh` only needs an address, so it also checks a remote deployment (e.g. one salmon provisioned). For HTML/CSS changes, also run `serve --servMode DEV` against `website-src/`.
 
 ## The source format
 

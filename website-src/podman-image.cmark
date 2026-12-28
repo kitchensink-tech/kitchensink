@@ -47,8 +47,9 @@ secret files only; at start it:
 3. runs `kitchen-sink serve --servMode SERVE` on the site, with [forward
    authentication](/forward-auth.html) against oauth2-proxy (`/api/oauth2/`
    exempt and proxied to it) and [ACME certificates](/features.html#automatic-https-acme);
-4. watches both processes: when one exits, the container exits, and the
-   service manager restarts it.
+4. watches these processes (and the [periodic pull](#periodically), when it
+   is on): when one exits, the container exits, and the service manager
+   restarts it.
 
 It is the [Google Workspace recipe](/forward-auth.html#google-workspace-via-oauth2-proxy)
 of the forward-authentication page, packaged. One container serves one site;

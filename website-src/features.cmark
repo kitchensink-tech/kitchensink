@@ -348,7 +348,7 @@ injected in the layout only in dev-server mode. This setup allows to auto-reload
 
 To use the dev-server mode, use `--servMode DEV`. That is, the full-command to run with the default executable is:
 
-`kitchen-sink serve --srcDir website-src --outDir website-www --servMode DEV --port 7655`
+`kitchen-sink serve --srcDir website-src --outDir website-www --servMode DEV --httpPort 7655`
 
 ### API-proxy mode
 
@@ -363,8 +363,7 @@ however). The only requirement (as of now) is that the proxified API uses the
 
 When acting as a "multi-site" server, KitchenSink will furthermore allow you to
 tune the default (30seconds) proxying timeout with the
-`--proxy-timeout-microsecs <delay-in-microseconds>` command line argument. The
-default timeout is 30 seconds.
+`--proxyingTimeout <delay-in-microseconds>` command line argument.
 
 ### it's just a webserver library
 I've not really explored this avenue, but it should be possible to incorporate

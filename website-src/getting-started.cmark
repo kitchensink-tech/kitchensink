@@ -123,7 +123,7 @@ bash scaffolding/sourcedir.sh site-source
 __start the live-edit server__
 
 ```console
-kitchen-sink serve --srcDir site-source/ --outDir www/ --servMode DEV --port 7655
+kitchen-sink serve --srcDir site-source/ --outDir www/ --servMode DEV --httpPort 7655
 ```
 
 Then navigate to `http://localhost:7655/` you'll notice there are a few things
@@ -146,11 +146,7 @@ Before producing some HTML contents to upload, you should modify the
 website and prepare tell the URL that will host your website once it is
 uploaded.
 
-You either __run `produce` on the live preview__ (note: as of today when you edit
-the `kitchen-sink.json` file, you need to restart the server for all parameters
-to be taken into account) while running KitchenSink in serve mode.
-
-__Alternatively__ you separately run the following command:
+Then run the following command (the live-edit server can keep running):
 
 ```console
 kitchen-sink produce --srcDir site-source/ --outDir www/

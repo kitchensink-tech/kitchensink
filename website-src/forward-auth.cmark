@@ -108,7 +108,7 @@ Prefixes are matched against the decoded path, segment by segment:
 
 # With serve
 
-Two flags of the `serve` command turn the check on:
+Three flags of the `serve` command set the check up:
 
 - `--forwardAuthUrl <url>`: the auth service, checked before every request.
 - `--forwardAuthHeader <name>`: a header copied from a `2xx` answer onto the
@@ -121,7 +121,10 @@ Two flags of the `serve` command turn the check on:
 
 The check wraps everything the daemon answers (except exempt paths), in
 `SERVE` and `DEV` modes alike, over HTTP and HTTPS: the pages, the `/api` proxy, the `/dev` routes,
-and the `/status` and `/metrics` routes. The timeout is not settable from the
+and the `/status` and `/metrics` routes. Two things are answered before the
+check: the [refresh hook](/podman-image.html#on-every-push), which has its own
+secrets, and the [ACME](/features.html#automatic-https-acme) server's HTTP-01
+challenge requests (with `multisite` too). The timeout is not settable from the
 command line: it is 10 seconds.
 
 # With multisite

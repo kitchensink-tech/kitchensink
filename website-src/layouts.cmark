@@ -108,7 +108,8 @@ of today, the `Layout` type is defined as follows:
 ```haskell
 data Layout ext meta summary
   = Layout
-  { siteTargets :: OutputPrefix -> meta -> Site ext -> [Target ext summary]
+  { siteTargets :: ExecRoot -> OutputPrefix -> meta -> Site ext -> [Target ext summary]
+  , siteDiagnostics :: Site ext -> [Diagnostic]
   , extraSectiontypes :: [ExtraSectionType ext]
   }
 ```
@@ -120,6 +121,7 @@ above, we could write Layout as:
 data Layout
   = Layout
   { siteTargets :: Site -> [Target]
+  , siteDiagnostics :: Site -> [Diagnostic]
   , extraSectiontypes :: [ExtraSectionType]
   }
 ```
@@ -127,6 +129,10 @@ data Layout
 In short, a `Layout` has two main purposes:
 - provide a `siteTargets` that turns a `Site` into a list of `Target`
 - provide a `extraSectiontypes` which is a list of Sections KitchenSink should learn how to parse
+
+The third field, `siteDiagnostics`, lists the problems found in the sources that
+`siteTargets` works around (e.g., an unknown article layout), for the engine to
+report when it loads the site.
 
 The type parameters `ext`, `summary`, `meta` and so on and so forth are
 required to let the Haskell compiler ensure that everything is consistent
@@ -160,25 +166,31 @@ some document piece of your website.
 Let's now open KitchenSink's default `siteTargets` function at a first-level of details:
 
 ```
-siteTargets :: OutputPrefix -> MetaData -> Site -> [Target]
-siteTargets prefix extra site = allTargets
+siteTargets :: ExecRoot -> OutputPrefix -> MetaData -> Site -> [Target]
+siteTargets execRoot prefix extra site = allTargets
   where
+    urlPrefix = extra.pathPrefix
     allTargets = mconcat
       [ embeddedGeneratorTargets
       , embeddedDataTargets
       , fmap fst articleTargets
-      , imageTargets prefix site
-      , dotimageTargets prefix site
-      , videoTargets prefix site
-      , rawTargets prefix site
-      , documentTargets prefix site
-      , cssTargets prefix site
-      , jsTargets prefix site
-      , htmlTargets prefix site
+      , imageTargets urlPrefix prefix site
+      , dotimageTargets urlPrefix prefix site
+      , videoTargets urlPrefix prefix site
+      , audioTargets urlPrefix prefix site
+      , rawTargets urlPrefix prefix site
+      , documentTargets urlPrefix prefix site
+      , cssTargets urlPrefix prefix site
+      , webfontTargets urlPrefix prefix site
+      , jsTargets urlPrefix prefix site
+      , htmlTargets urlPrefix prefix site
       , topicIndexesTargets (lookupSpecialArticle SpecialArticles.Topics site)
       , topicAtomTargets (lookupSpecialArticle SpecialArticles.Topics site)
+      , hashtagIndexesTargets (lookupSpecialArticle SpecialArticles.HashTagListings site)
+      , hashtagAtomTargets (lookupSpecialArticle SpecialArticles.Topics site)
       , glossaryTargets (lookupSpecialArticleSource SpecialArticles.Glossary site)
       , jsonDataTargets
+      , textDataTargets
       , seoTargets
       ]
 ```

@@ -58,14 +58,14 @@ As the time of writing this article, `kitchen-sink.json` supports the following 
 - `websiteNode` (optional, default `false`): when `true`, the index page's JSON-LD becomes an `@graph` that also holds a `WebSite` node (`name` is the `title`, `url` the site root), which search engines use for the site name.
 - `publisher` (optional): an object completing the JSON-LD `publisher` of every page, which otherwise only carries the `title` as its `name`. All fields are optional: `url` (defaults to the site root), `logo` (an image URL; a root-relative one is made absolute against `publishURL` and `basePath`), `legalName`, `email`, and `sameAs` (an array of URLs: the organization's profiles elsewhere). With a `publisher`, the index page's JSON-LD also holds an `Organization` node with these fields and its `sameAs` links (and the `WebSite` node, if any, points to it).
 - `twitterLogin` (optional): the Twitter handle for the website, which may differ from the Twitter handle of individual authors
-- `api` (required,experimental): asks kitchen-sink, __when run in DEV mode__, to proxy `/api`-prefixed requests to an `[host,port]` destination
+- `api` (required,experimental): asks kitchen-sink, __when run as a server__ (`serve`, in DEV and SERVE modes alike), to proxy `/api`-prefixed requests to an `[host,port]` destination
   - the proper type is an Aeson-encoded Haskell datatype (i.e., using a level of JSON-object containing `tag` and `contents` keys)
   - values can either be
     - `{"tag": "NoProxying"}`
     - `{"tag": "SlashApiProxy", "contents": ["localhost",3000]}`
     - `{"tag": "SlashApiProxyList", "contents": [ {"security": "UsePlainText", "prefix":"/api/appli-1", "rewrite": {"tag": "NoRewrite"}, "hostname":"localhost", "portnum":8001}, {"security": "UseHTTPS", "prefix":"/api/appli-2", "rewrite": {"tag": "NoRewrite"}, "hostname":"some.example.com", "portnum":443} ]}`
 - `linkedSites` (optional, experimental): a series of json objects containing a listing of the external sites you consider especially important (and they show up on the site-graph for instance):
-  - a `baseUrl` string
+  - a `baseURL` string
   - a `siteTitle` string
   - a `siteType` string
 
