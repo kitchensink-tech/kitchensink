@@ -89,11 +89,6 @@ are not affected. The others may be refused where they were accepted:
   footer (`menu` and `footer` in `kitchen-sink.json`) were missing from it.
   A site initialized earlier keeps its file: copy the rules from
   `scaffolding/css/navigation.css`.
-
-# Unreleased (after 0.5.0.0)
-
-## Fixed
-
 - A dynamic page (`"layout":"dynamic"`) with a topic made `produce` fail, and
   `serve` answer 500, on the atom feed of that topic
   (`UnsupportedConversionFormat TramajDoc`). Its topics, hashtags and glossary
