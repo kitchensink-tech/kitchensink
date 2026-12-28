@@ -99,6 +99,17 @@ produce() {
   fi
 }
 
+# 0. `init` embeds hs/scaffolding/, a copy of scaffolding/ without its scripts
+# (see scripts/import-scaffold.sh): the two must not drift apart.
+echo "== scaffolding: hs/scaffolding is in sync"
+if diff -rq -x '*.sh' scaffolding hs/scaffolding > "${workdir}/scaffolding.diff"; then
+  echo "  ok   hs/scaffolding matches scaffolding/"
+else
+  echo "  FAIL hs/scaffolding differs from scaffolding/:"
+  sed 's/^/    /' "${workdir}/scaffolding.diff"
+  failures=$((failures + 1))
+fi
+
 # 1. A freshly bootstrapped site (the embedded scaffolding).
 scaffold="${workdir}/scaffold"
 "${KITCHEN_SINK}" init --dir "${scaffold}" > /dev/null

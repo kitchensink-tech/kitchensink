@@ -11,6 +11,13 @@
   commit, has `serve` reload after a commit that only deletes files, and never
   runs twice at once (a lock shared with the refresh hook).
 
+## Fixed
+
+- `init` writes the current `navigation.css`: the styles of the site menu and
+  footer (`menu` and `footer` in `kitchen-sink.json`) were missing from it.
+  A site initialized earlier keeps its file: copy the rules from
+  `scaffolding/css/navigation.css`.
+
 # 0.4.0.0
 
 A major version per the PVP: exposed records gain fields (`AcmeOptions`,
