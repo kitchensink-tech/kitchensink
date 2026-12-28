@@ -64,7 +64,7 @@ instance ToJSON DatasourceConfig
 
 {- | One statically-configured user of the @config@ auth provider.
 @passwordHash@ must be a hash produced by
-"KitchenSink.Engine.Auth" (@kitchen-sink hash-password@) -- never a plaintext
+"KitchenSink.Engine.Auth" (@kitchen-sink hashpassword@) -- never a plaintext
 password.
 -}
 data AuthUser = AuthUser

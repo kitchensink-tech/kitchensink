@@ -334,6 +334,14 @@ the protected host. This feature is experimental: see [forward
 authentication](/forward-auth.html) for the details, a multisite example, a
 Google Workspace recipe with oauth2-proxy, and its known limits.
 
+### [experimental] dynamic pages
+
+With `--dynamic`, `serve` also answers pages computed for each request: a route
+such as `/books/:id`, SQL queries on a read-only sqlite database, and a tramaj
+template for their rows. Such a page can ask for a user name and a password. See
+[dynamic pages](/dynamic-pages.html) for an example, how sign-in works and its
+limits.
+
 ### auto-reload
 
 The executable server has a special API route with a mechanism to wait for changes
