@@ -337,11 +337,14 @@ set `$ctx.request.user` or `:user_id`.
 - **One datasource**, named `main`, and only sqlite.
 - **No layout.** The template writes the whole page, and has no way to write a
   `<!DOCTYPE html>`: browsers use their quirks mode.
-- **Not listed.** Dynamic pages are absent from the site's feed and sitemap:
-  link to them from your other pages. Do not give a public one a
-  `=base:topic.json` section: the topic listings then link to a static `.html` page that does not
-  exist, and the feed of that topic fails (`produce` reports the error and
-  exits with a failure).
+- **Not listed.** A dynamic page has no address that always works: its route
+  answers only with `serve --dynamic`, and may have parameters. So no page of
+  the site links to it by itself: it is absent from the index, the topic and
+  hashtag listings, the glossary, the feeds, the sitemap, the documentation
+  search and the site graph, with or without `--dynamic`. Link to it from your
+  other pages. Its `=base:topic.json` and `=base:glossary.json` sections are
+  accepted and have no effect (up to version 0.5.0.0, a topic made the feed of
+  that topic fail, and `produce` with it).
 - **No auto-reload** in `DEV` mode: the script is not added to the page. The
   sources are reloaded all the same.
 - **No caching**: every request opens the database and runs all the queries of

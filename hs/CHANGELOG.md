@@ -66,6 +66,23 @@ are not affected. The others may be refused where they were accepted:
   A site initialized earlier keeps its file: copy the rules from
   `scaffolding/css/navigation.css`.
 
+# Unreleased (after 0.5.0.0)
+
+## Fixed
+
+- A dynamic page (`"layout":"dynamic"`) with a topic made `produce` fail, and
+  `serve` answer 500, on the atom feed of that topic
+  (`UnsupportedConversionFormat TramajDoc`). Its topics, hashtags and glossary
+  terms also put links to a `.html` page that does not exist in the index, the
+  topic, hashtag and glossary pages, the previous/next arrows of articles and
+  `/json/topicsgraph.json`. Dynamic pages are now left out of all of these, with
+  or without `--dynamic`: they have no static address. A topic or a hashtag that
+  only dynamic pages have no longer gets a page and a feed. Their public
+  datasets, generated files and `/json/` and `/text/` renderings are unchanged.
+- A site with a hashtags page and no topics page had no hashtag feeds
+  (`/hashtags/<tag>.atom`), although its hashtag pages announce them. Sites with
+  a topics page are unchanged.
+
 # 0.4.0.0
 
 A major version per the PVP: exposed records gain fields (`AcmeOptions`,
