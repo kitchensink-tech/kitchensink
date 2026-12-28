@@ -170,6 +170,14 @@ siteTargets execRoot prefix extra wholeSite = allTargets
     site :: Site
     site = withoutSignInArticles wholeSite
 
+    -- The articles that listings, feeds and graphs may point at. A dynamic page
+    -- has no static address: no @.html@ file is ever made of it, its @route@ is
+    -- only answered by @serve --dynamic@ (which nothing here knows about) and
+    -- can have parameters, and its content is left unevaluated until a request
+    -- comes in, so a feed cannot hold it either.
+    listedArticles :: [Sourced (Article [Text])]
+    listedArticles = List.filter ((/= DynamicPage) . layoutNameFor . obj) site.articles
+
     urlPrefix :: UrlPrefix
     urlPrefix = extra.pathPrefix
 
@@ -191,7 +199,7 @@ siteTargets execRoot prefix extra wholeSite = allTargets
             , topicIndexesTargets (lookupSpecialArticle SpecialArticles.Topics site)
             , topicAtomTargets (lookupSpecialArticle SpecialArticles.Topics site)
             , hashtagIndexesTargets (lookupSpecialArticle SpecialArticles.HashTagListings site)
-            , hashtagAtomTargets (lookupSpecialArticle SpecialArticles.Topics site)
+            , hashtagAtomTargets (lookupSpecialArticle SpecialArticles.HashTagListings site <|> lookupSpecialArticle SpecialArticles.Topics site)
             , glossaryTargets (lookupSpecialArticleSource SpecialArticles.Glossary site)
             , jsonDataTargets
             , textDataTargets
@@ -356,6 +364,8 @@ siteTargets execRoot prefix extra wholeSite = allTargets
         | (tag, articles) <- Map.toList (byHashTag stats)
         ]
 
+    -- The hashtag pages announce these feeds, so a site with a hashtags page has
+    -- them; so does a site with only a topics page, which always had them.
     hashtagAtomTargets :: Maybe (Article [Text]) -> [Target]
     hashtagAtomTargets Nothing = []
     hashtagAtomTargets (Just _) =
@@ -401,10 +411,10 @@ siteTargets execRoot prefix extra wholeSite = allTargets
         ]
 
     stats :: TopicStats
-    stats = buildTopicStats site.articles (fmap (const ()) . articleTarget)
+    stats = buildTopicStats listedArticles (fmap (const ()) . articleTarget)
 
     wholeGlossary :: WholeGlossary
-    wholeGlossary = buildWholeGlossary site.articles (fmap (const ()) . articleTarget)
+    wholeGlossary = buildWholeGlossary listedArticles (fmap (const ()) . articleTarget)
 
     rootAtomDLoc :: DestinationLocation
     rootAtomDLoc = destRootDataFile urlPrefix prefix "atom.xml"

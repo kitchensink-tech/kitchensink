@@ -202,6 +202,17 @@ mv "${renamed}/src/topics.cmark" "${renamed}/src/my-tags.cmark"
 produce renamed-topics "${renamed}/src" "${renamed}/www"
 check_file "${renamed}/www/topics/some-topic.html"
 
+# The hashtag feeds follow the hashtags page: they do not need a topics page. A
+# site with only a topics page has them too.
+for missing in topics hashtags; do
+  without="${workdir}/without-${missing}"
+  "${KITCHEN_SINK}" init --dir "${without}" > /dev/null
+  rm "${without}/src/${missing}.cmark"
+  produce "without-${missing}" "${without}/src" "${without}/www"
+  check_grep "<entry" "${without}/www/hashtags/super-hashtag.atom"
+done
+check_file "${workdir}/without-topics/www/hashtags/super-hashtag.html"
+
 # 1b. Problems in the sources are reported with their file: an unknown layout
 # warns (and falls back to the default layout), a malformed generator section
 # fails the command.
@@ -263,7 +274,9 @@ else
 fi
 
 # 1d. A dynamic page (route in build-info + a .sql dataset) is skipped
-# entirely by `produce`: no static page, no leaked raw SQL, no warning.
+# entirely by `produce`: no static page, no leaked raw SQL, no warning. It has
+# no static address either, so nothing may link to one, whatever would list an
+# ordinary page: its topics, hashtags and glossary terms.
 dyncase="${workdir}/dynamic-page"
 cp -r "${scaffold}" "${dyncase}"
 cat > "${dyncase}/src/user-profile.cmark" <<'CMARK'
@@ -273,11 +286,44 @@ cat > "${dyncase}/src/user-profile.cmark" <<'CMARK'
 =base:preamble.json
 {"author":"Smoke Test","title":"User profile"}
 
+=base:topic.json
+{"topics":["people","only-dynamic"],"keywords":[]}
+
+=base:glossary.json
+{"glossary":[{"term":"KS-DYNAMIC-TERM","definition":"defined by a dynamic page"}]}
+
 =base:dataset.sql user
 SELECT id, name FROM users WHERE id = :id
 
+=base:dataset.json roles
+{"note":"public json"}
+
 =base:main-content.tramaj-doc
 .div(.h1("User ", $ctx.request.params.id))
+
+=base:main-content.cmark
+#onlydynamictag
+CMARK
+# an ordinary page of the same topic, whose tramaj-doc is evaluated at load
+# time: it stays listed, and in the feeds
+cat > "${dyncase}/src/team.cmark" <<'CMARK'
+=base:build-info.json
+{"layout":"article"}
+
+=base:preamble.json
+{"author":"Smoke Test","title":"The team"}
+
+=base:topic.json
+{"topics":["people"],"keywords":[]}
+
+=base:social.json
+{}
+
+=base:main-css.css
+@import "/css/article.css";
+
+=base:main-content.tramaj-doc
+.div(.p("KS-STATIC ", "tramaj-doc"))
 CMARK
 # a page with "auth":"required" (KitchenSink.Engine.Auth) must be just as
 # inert under `produce` as any other dynamic page -- auth is a serve-time
@@ -337,6 +383,22 @@ if PATH="${stubs}:${PATH}" "${KITCHEN_SINK}" produce --srcDir "${dyncase}/src" -
   else
     echo "  ok   produce did not publish the .sql dataset as a raw file"
   fi
+  linked=$(grep -rlE 'user-profile\.html|only-dynamic|onlydynamictag|KS-DYNAMIC-TERM' "${dyncase}/www" --exclude='user-profile.cmark.*' || true; \
+    find "${dyncase}/www" -name '*only-dynamic*' -o -name '*onlydynamictag*')
+  if [ -n "${linked}" ]; then
+    echo "  FAIL produce lists a dynamic page, or links to a static page that does not exist, in:"
+    sed 's/^/    /' <<< "${linked}"
+    failures=$((failures + 1))
+  else
+    echo "  ok   produce lists the dynamic page nowhere"
+  fi
+  # ... while the ordinary page of the same topic is listed as before
+  check_file "${dyncase}/www/raw/data/user-profile.cmark__roles2.json"
+  check_grep 'KS-STATIC tramaj-doc' "${dyncase}/www/team.html"
+  check_grep '<a href="/team.html">The team</a>' "${dyncase}/www/topics/people.html"
+  check_grep '<a href="/team.html">The team</a>' "${dyncase}/www/index.html"
+  check_grep 'KS-STATIC tramaj-doc' "${dyncase}/www/topics/people.atom"
+  check_json '[.nodes[] | select(.[0] == "topic:people" or .[0] == "article:/team.html")] | length == 2' "${dyncase}/www/json/topicsgraph.json"
   leaked=$(grep -rlE 'KS-PRIVATE|admin-profile' "${dyncase}/www" || true; find "${dyncase}/www" -name '*admin-profile*')
   if [ -n "${leaked}" ]; then
     echo "  FAIL produce wrote something of the auth:required page or of a configuration file:"
@@ -351,8 +413,8 @@ if PATH="${stubs}:${PATH}" "${KITCHEN_SINK}" produce --srcDir "${dyncase}/src" -
   grep -v "staging.json: warning: " "${workdir}/dynamic-page.log" > "${workdir}/dynamic-page-rest.log"
   check_no_grep ": warning: " "${workdir}/dynamic-page-rest.log"
 else
-  echo "  FAIL produce must succeed with a dynamic page present, last lines:"
-  tail -n 20 "${workdir}/dynamic-page.log" | sed 's/^/    /'
+  echo "  FAIL produce must succeed with a dynamic page present, errors and last lines:"
+  { grep ": error: " "${workdir}/dynamic-page.log" || true; tail -n 5 "${workdir}/dynamic-page.log"; } | sed 's/^/    /'
   failures=$((failures + 1))
 fi
 

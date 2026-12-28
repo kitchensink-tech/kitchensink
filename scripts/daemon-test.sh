@@ -616,7 +616,7 @@ cat > "${dyn}/src/my-ledger.cmark" << 'EOF_PAGE'
 {"layout":"dynamic","publicationStatus":"Public","route":"/my/ledger","auth":"required"}
 
 =base:preamble.json
-{"author":"Example","title":"KS-PRIVATE title","date":"2026-01-01"}
+{"author":"Example","title":"KS-PRIVATE title","date":"2026-01-01T00:00:00Z"}
 
 =base:topic.json
 {"topics":["private-topic"],"keywords":["KS-PRIVATE"]}
@@ -645,6 +645,15 @@ EOF_PAGE
 cat > "${dyn}/src/whoami.cmark" << 'EOF_PAGE'
 =base:build-info.json
 {"layout":"dynamic","publicationStatus":"Public","route":"/whoami/:id"}
+
+=base:preamble.json
+{"author":"Example","title":"Who am I","date":"2026-01-01T00:00:00Z"}
+
+=base:topic.json
+{"topics":["some topic"],"keywords":[]}
+
+=base:glossary.json
+{"glossary":[{"term":"visitor","definition":"who asks"}]}
 
 =base:dataset.json public-notes
 {"note":"public json"}
@@ -737,6 +746,29 @@ no_leak() {
   fi
 }
 
+# not_listed <label> <base url> [curl args...]: the public dynamic page has a
+# topic and a glossary, but no static address: every URL the daemon lists
+# answers (the feed of that topic included), and none links to whoami.html
+not_listed() {
+  local label=$1 url=$2
+  shift 2
+  local paths="${workdir}/dyn-paths" path code bad=0
+  curl -s --max-time 20 "$@" "${url}/json/paths.json" | jq -r '.paths[][0]' > "${paths}"
+  if ! grep -qx '/topics/some-topic.atom' "${paths}"; then fail "${label}: no feed for the topic of the dynamic page"; fi
+  while read -r path; do
+    code=$(curl -s -o "${workdir}/dyn-body" -w '%{http_code}' --max-time 20 "$@" "${url}${path}" || true)
+    if [ "${code}" != 200 ] || grep -aqF 'whoami.html' "${workdir}/dyn-body"; then
+      echo "       ${path} (${code})"
+      bad=$((bad + 1))
+    fi
+  done < "${paths}"
+  if [ "${bad}" -eq 0 ]; then
+    ok "${label}: every listed URL answers and none links to a dynamic page"
+  else
+    fail "${label}: ${bad} URL(s) fail or link to a static address of a dynamic page"
+  fi
+}
+
 dyn_http=$(free_port)
 start serve-dynamic "${KITCHEN_SINK}" serve --srcDir "${dyn}/src" --ksFile "${dyn}/src/production.json" \
   --servMode SERVE --httpPort "${dyn_http}" --dynamic
@@ -744,6 +776,7 @@ dyn_url="http://127.0.0.1:${dyn_http}"
 if wait_http serve-dynamic "${dyn_url}/index.html"; then
   run_check --title "Site dynamic" "${dyn_url}"
   no_leak "serve SERVE --dynamic" "${dyn_url}"
+  not_listed "serve SERVE --dynamic" "${dyn_url}"
   dyn_expect "a page without auth keeps publishing its datasets" 200 "public json" "${dyn_url}/raw/data/whoami.cmark__public-notes1.json"
   dyn_expect "an ordinary raw file is still published" 200 "apple" "${dyn_url}/raw/fruits.json"
 
@@ -802,6 +835,7 @@ start dev-dynamic "${KITCHEN_SINK}" serve --srcDir "${dyn}/src" --ksFile "${dyn}
   --servMode DEV --httpPort "${dyn_dev}" --dynamic
 if wait_http dev-dynamic "http://127.0.0.1:${dyn_dev}/index.html"; then
   no_leak "serve DEV --dynamic" "http://127.0.0.1:${dyn_dev}"
+  not_listed "serve DEV --dynamic" "http://127.0.0.1:${dyn_dev}"
   # an edit that would make the page public by mistake keeps the previous site
   sed -i 's/"auth":"required"/"auth":"Required"/' "${dyn}/src/my-ledger.cmark"
   sleep 2
@@ -820,6 +854,7 @@ jq -n --arg p "${dyn}/src" \
 start multisite-dynamic "${KITCHEN_SINK}" multisite --configFile "${workdir}/sites-dyn.json" --httpPort "${dyn_ms}"
 if wait_http multisite-dynamic "http://127.0.0.1:${dyn_ms}/index.html"; then
   no_leak "multisite" "http://127.0.0.1:${dyn_ms}" -H "Host: dyn.test"
+  not_listed "multisite" "http://127.0.0.1:${dyn_ms}" -H "Host: dyn.test"
   dyn_expect "multisite: no dynamic page" 404 "not found" "http://127.0.0.1:${dyn_ms}/my/ledger" -H "Host: dyn.test"
 fi
 
