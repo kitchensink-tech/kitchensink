@@ -234,12 +234,14 @@ validate it, without the server's reason.
 
 #### versions needed
 
-Use kitchen-sink 0.4.0.0 or later, for both challenges:
+Use kitchen-sink 0.5.0.0 or later, for both challenges:
 
 `$ cabal update && cabal install kitchen-sink`
 
-It is the first release with HTTP-01 (`--acmeChallenge`), and it only accepts
-library versions that can get a certificate:
+Certificates work the same with 0.4.0.0, the first release with HTTP-01
+(`--acmeChallenge`), but it publishes data of the
+[pages that require a sign-in](/dynamic-pages.html#what-sign-in-does-and-does-not-protect).
+Both releases only accept library versions that can get a certificate:
 
 - acme-not-a-joke 0.3 or later: with 0.2.0.0, an order on Let's Encrypt's
   staging server failed with `could not read authorization`;

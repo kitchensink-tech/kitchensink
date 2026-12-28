@@ -1,4 +1,51 @@
-# Unreleased
+# 0.5.0.0
+
+**A security release: upgrade if a page of your site requires a sign-in**
+(`"auth":"required"` in its `=base:build-info.json`). See "Security" below, also
+for what to do besides upgrading.
+
+A major version per the PVP: `parseAuthPolicy` returns an `Either`, and the
+`HashPassword` action holds a `Maybe`, so code that uses them must be adapted.
+A site without an `auth` key, in a page or in `kitchen-sink.json`, needs no
+change; the others may be refused where they were accepted, see "Changed".
+
+## Security
+
+- **Data of the pages that require a sign-in was public.**
+  - *Affected versions*: 0.1.0.0, 0.2.0.0, 0.3.0.0 and 0.4.0.0, that is every
+    earlier release: the sign-in and `serve --dynamic` are both in the first one.
+  - *Who is affected*: sites with a page whose build-info section has
+    `"auth":"required"`, whether they use `serve` (with or without `--dynamic`),
+    `produce` or `multisite`. Sites without such a page are not.
+  - *What was exposed*, to anybody, without signing in: every dataset of the page
+    but the `.sql` ones, under `/raw/data/`; the output of its generators, under
+    `/gen/out/`; its title, summary, topics and file names, in the listings and
+    in `/json/*.json`. Its `.sql` queries, their results and the rendered page
+    were not: they still asked for a sign-in. But a page with `"auth":"required"`
+    and no `route` was published in full, as if the key were not there.
+  - *Now*: nothing of such a page is published any more, by `serve`, `produce` or
+    `multisite`, and its generators no longer run. Without a `route`, it is an
+    error.
+  - *What to do*:
+    1. upgrade, and restart the daemon;
+    2. delete the output of earlier `produce` runs, on the web server too (and in
+       any cache or CDN before it): `produce` does not delete what an earlier
+       version wrote;
+    3. consider what these files held as disclosed, and change any password, key
+       or token among it;
+    4. change the `cookieSecret` if it is short, easy to guess or a placeholder,
+       and both the `cookieSecret` and the passwords if the configuration file
+       was published (next point).
+- The configuration file given with `--ksFile` is no longer published under
+  `/raw/` when it is inside `--srcDir`. Nor is any other `.json` file with an
+  `auth.cookieSecret`; a warning names it.
+- `?user_id=` in the query string no longer sets the `:user_id` parameter of a
+  dynamic page: it is the signed-in user, or `NULL`.
+- The error page of a dynamic page no longer shows the reason (SQL, path of the
+  database, configuration); the log has it.
+- The session of a user removed from the configuration ends when the daemon is
+  restarted, instead of lasting up to 24 hours.
+- The answers of a page that requires a sign-in carry `Cache-Control: no-store`.
 
 ## Added
 
@@ -13,29 +60,6 @@
 - `hashpassword` without `--password` asks for the password on the terminal
   (not shown), or reads it from the first line of the standard input, so that it
   need not be a command-line argument. `--password` still works.
-
-## Security
-
-- **The datasets of a page that requires a sign-in were public.** Of a dynamic
-  page with `"auth":"required"`, every dataset but the `.sql` ones was served
-  under `/raw/data/` and written by `produce`, the output of its generators was
-  under `/gen/out/`, and its title, topics and file names appeared in
-  `/json/*.json` and in the listings. Nothing of such a page is published any
-  more, by `serve`, `produce` or `multisite`, and its generators no longer run.
-  If you have such a page: `produce` does not delete what an earlier version
-  wrote, so remove those files from the output directory and the web server, and
-  consider what they held as disclosed.
-- The configuration file given with `--ksFile` is no longer published under
-  `/raw/` when it is inside `--srcDir`. Nor is any other `.json` file with an
-  `auth.cookieSecret`; a warning names it. If yours was published, change its
-  `cookieSecret` and passwords.
-- `?user_id=` in the query string no longer sets the `:user_id` parameter of a
-  dynamic page: it is the signed-in user, or `NULL`.
-- The error page of a dynamic page no longer shows the reason (SQL, path of the
-  database, configuration); the log has it.
-- The session of a user removed from the configuration ends when the daemon is
-  restarted, instead of lasting up to 24 hours.
-- The answers of a page that requires a sign-in carry `Cache-Control: no-store`.
 
 ## Changed
 
