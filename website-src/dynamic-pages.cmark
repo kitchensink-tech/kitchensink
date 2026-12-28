@@ -1,0 +1,334 @@
+=base:build-info.json
+{"layout":"documentation"
+,"publicationStatus":"Public"
+,"group":"Serving"
+,"order":37
+}
+
+=base:preamble.json
+{"author": "Lucas DiCioccio"
+,"title": "Dynamic pages (experimental)"
+}
+
+=base:topic.json
+{"topics":["how-to"]
+,"keywords":["serving", "sql", "sqlite", "authentication", "tramaj"]
+}
+
+=base:social.json
+{"twitter": "lucasdicioccio"
+,"linkedin": "lucasdicioccio"
+,"github": "lucasdicioccio"
+}
+
+=base:main-css.css
+@import "/css/dev.css";
+@import "/css/colors.css";
+@import "/css/article.css";
+@import "/css/navigation.css";
+@import "/css/documentation.css";
+
+.experimental {
+  border-left: 4px solid darksalmon;
+  padding: 0.2em 1em;
+}
+
+=base:summary.cmark
+
+Render a page when it is requested, from the rows of a sqlite database, with
+`serve --dynamic`; and ask for a password before serving it.
+
+=base:main-content.cmark
+
+::: {.experimental}
+**Experimental.** Dynamic pages are a first cut: `GET` requests only, a single
+read-only sqlite database, no page layout, and a basic sign-in. Keys and
+behavior may still change. Read [what sign-in does and does not
+protect](#what-sign-in-does-and-does-not-protect) and the [known
+limits](#known-limits) before putting one on a public address, and report what
+is missing on [GitHub](https://github.com/kitchensink-tech/kitchensink/issues).
+:::
+
+Every other page of a site is computed from its source files alone. A dynamic
+page also depends on the request: it has a *route* (such as `/books/:id`), runs
+SQL queries with the parameters of the request, and renders their rows with a
+[`tramaj-doc` section](/sections-templating.html). The idea comes from
+[SQLPage](https://sql-page.com/).
+
+Dynamic pages exist only in the `serve` command, and only with its `--dynamic`
+flag. Without the flag their routes are not served, `produce` does not render
+them, and `multisite` does not support them.
+
+# A first dynamic page
+
+Create a database, for instance with the `sqlite3` command line:
+
+```console
+$ sqlite3 library.db <<'SQL'
+CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT, author TEXT, price REAL, owner TEXT);
+INSERT INTO books (title, author, price, owner) VALUES
+  ('A Study in Scarlet', 'Arthur Conan Doyle', 7.5, 'alice'),
+  ('Emma', 'Jane Austen', 9.0, 'alice'),
+  ('Persuasion', 'Jane Austen', 8.0, 'bob');
+SQL
+```
+
+Declare it in `kitchen-sink.json`, under the name `main`:
+
+```json
+{ "title": "Example library"
+, "publishURL": "https://library.example.org"
+, "api": {"tag": "NoProxying"}
+, "datasources": {"main": {"sqlite": "library.db"}}
+}
+```
+
+Write the page, `books.cmark`, in the source directory:
+
+    =base:build-info.json
+    {"layout":"dynamic","publicationStatus":"Public","route":"/books"}
+
+    =base:dataset.sql books
+    SELECT id, title, author
+    FROM books
+    WHERE :author IS NULL OR author = :author
+    ORDER BY title
+
+    =base:main-content.tramaj-doc
+    .html(lang: "en",
+      .head(
+        .meta(charset: "utf-8"),
+        .title("Books"),
+        .link(rel: "stylesheet", href: "/css/article.css")),
+      .body(
+        .h1("Books"),
+        .ul(map($ctx.datasets.books, (b) =>
+          .li(.a(href: "/books/`$b.id`", $b.title), " by ", $b.author)))))
+
+And a second one, `book.cmark`, for a single book:
+
+    =base:build-info.json
+    {"layout":"dynamic","publicationStatus":"Public","route":"/books/:id"}
+
+    =base:dataset.sql book
+    SELECT title, price FROM books WHERE id = :id
+
+    =base:main-content.tramaj-doc
+    .div(map($ctx.datasets.book, (b) => .p($b.title, " costs ", $b.price)))
+
+Then serve the site, from the directory that holds `library.db`:
+
+`$ kitchen-sink serve --srcDir site-source --servMode SERVE --httpPort 7655 --dynamic`
+
+`/books` lists the three books, `/books?author=Jane%20Austen` two of them, and
+`/books/2` answers `<div><p>Emma costs 9.0</p></div>`.
+
+# The datasource
+
+`datasources` is an object whose entries look like `{"sqlite": "<path>"}`.
+Every query goes to the entry named `main`; other entries are accepted but
+nothing uses them.
+
+- A relative path is relative to the directory `kitchen-sink` is started from,
+  not to `--srcDir`.
+- The file is opened read-only, once per request. A query that writes fails.
+  Something else has to create and fill the database.
+- When another process is writing, a query waits up to 5 seconds for the lock.
+- In `DEV` mode, changes to `.db`, `.sqlite` and `.sqlite3` files do not
+  reload the site. The next request reads the new rows anyway.
+
+`datasources` and `auth` are read once, when the daemon starts: restart it after
+changing them.
+
+# Build-info of a dynamic page
+
+- `layout`: `"dynamic"`. This is what keeps `produce` from rendering the page
+  as a static one. Use it with `"publicationStatus":"Public"` (the default):
+  with another status, the layout is unknown and the default one applies.
+- `route`: the path of the page. This is what makes `serve --dynamic` answer
+  it. Each segment is a literal or a `:name` parameter, which matches any one
+  segment.
+- `rowCap` (optional, default `1000`): the most rows each query of the page
+  returns. Further rows are dropped silently.
+- `blobs` (optional, default `"base64"`): how `BLOB` columns reach the
+  template, as base64 text, or as `null` with `"omit"`.
+- `auth` (optional, default `"public"`): `"required"` asks for a
+  [sign-in](#sign-in).
+
+A route matches on the exact number of segments: `/books/:id` answers
+`/books/2`, but neither `/books/2/` nor `/books/2/reviews`. Dynamic routes are
+tried before everything else the site serves, so one can hide a static page, an
+`/api` proxy or the `/status` route. When two routes match the same path, do not
+rely on which one wins. The `basePath` of the site is not added to routes.
+
+# Queries
+
+Each `=base:dataset.sql <name>` section holds one `SELECT` statement (anything
+after the first statement is ignored). Its rows are in
+`$ctx.datasets.<name>`, an array with one object per row, keyed by column name.
+
+A named parameter of the query (`:name`, `@name` or `$name`) takes its value
+from the route parameters first, then from the query string. Values are bound,
+never pasted into the SQL text, so a request cannot inject SQL. A name found in
+neither is `NULL`, which makes optional filters easy, as in `books.cmark`
+above.
+
+Values are always bound as text. Comparing with a column converts them as
+needed (`id = :id`), comparing with a computed value does not: write
+`count(*) > CAST(:min AS INTEGER)`.
+
+`:user_id` is the name of the signed-in user. **Only trust it on a page with
+`"auth":"required"`**: on a public page, for a visitor who is not signed in, it
+is an ordinary parameter that `?user_id=alice` sets.
+
+# The template
+
+The first `main-content` section must be a `.tramaj-doc`, or the page is not
+served. What it evaluates to is the whole answer: no header, menu, stylesheet or
+footer is added around it, and the page's other sections (preamble, summary,
+CSS, ...) are not used. Text and attribute values are HTML-escaped.
+
+Next to `datasets`, the `$ctx` object has a `request`:
+
+```
+{ method  : Text          -- always "GET"
+, path    : Text          -- the path of the request
+, params  : object        -- the route parameters
+, query   : object        -- the query string
+, cookies : object        -- the cookies, including the session cookie
+, form    : object        -- always empty
+, user    : Text or null  -- the signed-in user
+}
+```
+
+All parameters are strings. A dynamic page sees less than a static `tramaj-doc`
+section does: only `.sql` datasets are in `$ctx.datasets`, `$ctx.vars` and
+`$ctx.pathPrefix` are empty, and libraries cannot be imported.
+
+A row that does not exist is not an error: `/books/99` answers `200` with an
+empty `<div>`. A template or a query that fails answers `500` with the error
+message as text.
+
+# Sign-in
+
+A page whose build-info says `"auth":"required"` is served only to the users
+listed in `kitchen-sink.json`. Hash a password for each of them:
+
+```console
+$ read -rs PASSWORD
+$ kitchen-sink hashpassword --password "$PASSWORD"
+pbkdf2-sha256$210000$<salt>$<digest>
+```
+
+`--password` is the only way to pass the password. `read -rs` keeps it out of
+the shell's history, but other users of the machine can see the arguments of a
+running command: run it on a machine you trust.
+
+Then add an `auth` key next to `datasources`:
+
+```json
+{ "auth":
+  { "provider": {"users": [{"username": "alice", "passwordHash": "<output of hashpassword>"}]}
+  , "cookieSecret": "<output of: openssl rand -base64 32>"
+  }
+}
+```
+
+And a page, `my-books.cmark`, that shows a user their own rows:
+
+    =base:build-info.json
+    {"layout":"dynamic","publicationStatus":"Public","route":"/my/books","auth":"required"}
+
+    =base:dataset.sql mine
+    SELECT title FROM books WHERE owner = :user_id ORDER BY title
+
+    =base:main-content.tramaj-doc
+    .div(
+      .p("Signed in as ", $ctx.request.user),
+      .ul(map($ctx.datasets.mine, (b) => .li($b.title))))
+
+After a restart, `/my/books` answers `401` and the browser asks for a name and
+a password (HTTP Basic). With curl:
+
+`$ curl -u alice http://localhost:7655/my/books`
+
+## How passwords and sessions work
+
+- `kitchen-sink.json` holds salted PBKDF2-HMAC-SHA256 hashes (210000
+  iterations), not passwords.
+- A successful sign-in sets a `ks_session` cookie, valid for 24 hours, so that
+  the password is not checked on every request. It holds the user name and an
+  expiry date, readable by whoever has the cookie, and a signature made with
+  `cookieSecret`. It is `HttpOnly` and `SameSite=Strict`, and `Secure` when
+  Kitchen-Sink itself received the request over TLS.
+- Whoever knows `cookieSecret` can sign in as anybody. Nothing checks its
+  strength, and even an empty one is accepted: use a long random value, and a
+  different one for each site.
+- `kitchen-sink.json` now holds secrets. Do not commit it to a public
+  repository, and keep it readable by the daemon only. A file of that name is
+  never published. If you use `--ksFile` with another name, keep that file
+  **outside** `--srcDir`: any other `.json` file in there is published under
+  `/raw/`.
+
+# What sign-in does and does not protect
+
+`"auth":"required"` protects the answer of one route: its queries and its
+template do not run without a valid user. It does not protect:
+
+- **The rest of the site.** Static pages, images, the `/api` proxy, `/status`,
+  `/metrics` and, in `DEV` mode, the `/dev` routes stay public, and so does
+  every dynamic page without the key. Any other value than exactly
+  `"required"`, such as a typo or `"Required"`, means public, without a
+  warning.
+- **What is written in the page's source file, beyond the SQL and the
+  template.** A `.json` or `.csv` dataset of a protected page is published under
+  `/raw/data/` for everybody, by `serve` and `produce` alike, and
+  `/json/paths.json` lists its address. The names of the page's source file and
+  datasets show up in the site's public JSON files too. Keep private data in the
+  database.
+- **The password on its way.** HTTP Basic sends it as is: use HTTPS
+  (`--tlsCertFile` and `--tlsKeyFile`, or [ACME](/features.html#automatic-https-acme)).
+  Behind a proxy that terminates TLS, the cookie is not marked `Secure`.
+- **Against guessing.** Attempts are neither limited nor delayed, and each one
+  for an existing user costs the daemon a hash computation.
+- **One user's rows from another.** There are no roles: every listed user can
+  open every protected page. Filter with `:user_id` in the SQL.
+
+There is no sign-out. Removing a user or changing a password does not end
+sessions either: a cookie already given out works until it expires. To end every
+session, change `cookieSecret` and restart the daemon.
+
+# With forward authentication
+
+[Forward authentication](/forward-auth.html) is a separate mechanism, and the
+better choice to protect a whole site, or to get single sign-on, sign-out and
+several factors: those live in the service you choose.
+
+- `"auth":"required"` protects the pages that ask for it, for the users listed
+  in `kitchen-sink.json`, with `serve --dynamic` only.
+- Forward authentication protects everything but its exempt prefixes, for the
+  users the external service knows, with `serve` and `multisite`.
+
+With both, the forward-auth check comes first, for dynamic pages as for the
+rest. The two do not share an identity: the headers copied from the auth
+service (`X-Forwarded-User`, ...) are not visible to dynamic pages, and do not
+set `$ctx.request.user` or `:user_id`.
+
+# Known limits
+
+- **`GET` only.** Other methods, `HEAD` included, are not answered by dynamic
+  pages (usually a `404`). There are no forms, redirects or custom status codes.
+- **One datasource**, named `main`, and only sqlite.
+- **No layout.** The template writes the whole page, and has no way to write a
+  `<!DOCTYPE html>`: browsers use their quirks mode.
+- **Not listed.** Dynamic pages are absent from the site's feed and sitemap:
+  link to them from your other pages. Do not give them a `=base:topic.json`
+  section: the topic listings then link to a static `.html` page that does not
+  exist, and the feed of that topic fails (`produce` reports the error and
+  exits with a failure).
+- **No auto-reload** in `DEV` mode: the script is not added to the page. The
+  sources are reloaded all the same.
+- **Error messages are shown to visitors**, with details such as the path of the
+  database.
+- **No caching**: every request opens the database and runs all the queries of
+  the page, one after the other, without a time limit.

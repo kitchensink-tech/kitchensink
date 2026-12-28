@@ -16,7 +16,7 @@ resend @Authorization@ on every request. Both the cookie and the
 route; whichever is valid wins, cookie first.
 
 Passwords are never stored in plaintext: 'hashPassword' produces a salted
-PBKDF2-HMAC-SHA256 hash (@kitchen-sink hash-password@ is the CLI front-end
+PBKDF2-HMAC-SHA256 hash (@kitchen-sink hashpassword@ is the CLI front-end
 for it), and 'verifyPassword' checks a candidate password against that hash
 in constant time.
 -}
@@ -97,7 +97,7 @@ saltLength :: Int
 saltLength = 16
 
 -- | Salts and hashes a plaintext password for storage as an 'AuthUser's
--- @passwordHash@ (@kitchen-sink hash-password@ is the CLI front-end).
+-- @passwordHash@ (@kitchen-sink hashpassword@ is the CLI front-end).
 -- Never store the argument itself.
 hashPassword :: Text -> IO Text
 hashPassword password = do

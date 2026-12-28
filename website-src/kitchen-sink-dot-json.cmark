@@ -68,6 +68,8 @@ As the time of writing this article, `kitchen-sink.json` supports the following 
   - a `baseURL` string
   - a `siteTitle` string
   - a `siteType` string
+- `datasources` (optional, experimental): the databases of [dynamic pages](/dynamic-pages.html), e.g. `{"main": {"sqlite": "library.db"}}`. Only the entry named `main` is used, and only by `serve --dynamic`
+- `auth` (optional, experimental): the users who can open the dynamic pages that ask for a [sign-in](/dynamic-pages.html#sign-in), and the secret that signs their sessions: `{"provider": {"users": [{"username": "alice", "passwordHash": "..."}]}, "cookieSecret": "..."}`. The hashes come from `kitchen-sink hashpassword`. With this key the file holds secrets: do not publish it
 
 An example of kitchen-sink.json
 
