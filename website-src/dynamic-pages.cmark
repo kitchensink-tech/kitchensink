@@ -344,7 +344,7 @@ set `$ctx.request.user` or `:user_id`.
   hashtag listings, the glossary, the feeds, the sitemap, the documentation
   search and the site graph, with or without `--dynamic`. Link to it from your
   other pages. Its `=base:topic.json` and `=base:glossary.json` sections are
-  accepted and have no effect (up to version 0.5.0.0, a topic made the feed of
+  accepted and have no effect (before version 0.5.0.0, a topic made the feed of
   that topic fail, and `produce` with it).
 - **No auto-reload** in `DEV` mode: the script is not added to the page. The
   sources are reloaded all the same.
