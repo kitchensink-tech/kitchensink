@@ -4,10 +4,11 @@ import Data.List qualified as List
 
 import KitchenSink.Core.Assembler (runAssembler)
 import KitchenSink.Core.Assembler.Sections
-import KitchenSink.Core.Build.Site ()
+import KitchenSink.Core.Build.Site qualified as Site
 import KitchenSink.Core.Section hiding (Section)
-import KitchenSink.Layout.Blog.Extensions (Article, AssemblerError)
+import KitchenSink.Layout.Blog.Extensions (Article, AssemblerError, Section)
 import KitchenSink.Prelude
+import Prelude ((&&), (||))
 
 -- | Internal relay type for picking a given rendering function.
 data ArticleLayout
@@ -65,6 +66,51 @@ layoutNameFor art =
              in case publicationStatus binfo of
                     Nothing -> effectiveLayout Public (layout binfo)
                     Just status -> effectiveLayout status (layout binfo)
+
+{- | Whether a section was left for request time. "KitchenSink.Engine.SiteLoader"
+evaluates every tramaj section into a concrete format, but for a page with a
+@route@: there they stay as they were written, and nothing static can render
+them.
+-}
+isLeftForRequest :: Section a -> Bool
+isLeftForRequest s = sectionFormat s `List.elem` [TramajDoc, TramajJson]
+
+-- | The sections that make the body of a page.
+isContent :: Section a -> Bool
+isContent s = isMainContent s || isCallout s || isFaq s || isPricing s
+
+-- | Whether the body of an article can only be rendered per request.
+hasContentLeftForRequest :: Article [Text] -> Bool
+hasContentLeftForRequest (Site.Article _ secs) =
+    List.any (\s -> isContent s && isLeftForRequest s) secs
+
+{- | Whether a page can only be rendered per request (see
+"KitchenSink.Engine.Dynamic"), hence has no static address: it has the
+'DynamicPage' layout, or its own layout needs a section that was left for
+request time. A page with a @route@ whose layout needs no such section is an
+ordinary page.
+-}
+isRequestTimeOnly :: Article [Text] -> Bool
+isRequestTimeOnly art@(Site.Article _ secs) =
+    layoutName == DynamicPage
+        || List.any isLeftForRequest inHeaders
+        || (rendersContent && hasContentLeftForRequest art)
+  where
+    layoutName = layoutNameFor art
+    -- only the first section of these types is read
+    inHeaders =
+        List.concatMap (\f -> List.take 1 (List.filter f secs))
+            $ [isPreamble, isSocial, isTopic]
+            <> [isGlossary | rendersGlossary]
+    -- the topics, hashtags and glossary listings show the site, not the body
+    -- of the page that declares them
+    rendersContent = not (isSpecialLayout layoutName)
+    rendersGlossary = case layoutName of
+        PublishedArticle -> True
+        DocumentationPage -> True
+        UnknownLayout _ -> True
+        ErrorLayout _ -> True
+        _ -> False
 
 -- | TODO: find a proper name for the user-input layout-type that we find in the BuildInfo section.
 effectiveLayout :: PublicationStatus -> Text -> ArticleLayout

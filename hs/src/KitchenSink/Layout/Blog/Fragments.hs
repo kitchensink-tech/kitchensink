@@ -155,9 +155,7 @@ assembleMain urlPrefix a = r <$> renderMainSections urlPrefix a
 -- and `pricing` sections (as their own widgets), in the order they appear in
 -- the source file.
 renderMainSections :: UrlPrefix -> Article [Text] -> Assembler [Lucid.Html ()]
-renderMainSections urlPrefix a = getSections a isRenderableContent >>= traverse (renderContentSection (externalLinkPolicy a) urlPrefix)
-  where
-    isRenderableContent s = isMainContent s || isCallout s || isFaq s || isPricing s
+renderMainSections urlPrefix a = getSections a isContent >>= traverse (renderContentSection (externalLinkPolicy a) urlPrefix)
 
 {- | Rewrites root-relative @href="/..."@ and @src="/..."@ attribute values in
 an already-rendered HTML fragment to carry the site's @basePath@. This is
@@ -576,8 +574,9 @@ shouldShowStatsForArticle :: Article [Text] -> Bool
 shouldShowStatsForArticle art =
     not (layoutNameFor art `List.elem` [IndexPage, HashTagListingTemplate, TopicListingTemplate, ImageGallery, VariousListing, SinglePageApp])
 
+-- | Whether an article has an ordinary static page of its own.
 isConcreteTarget :: Article [Text] -> Bool
-isConcreteTarget art = not (isSpecialLayout (layoutNameFor art))
+isConcreteTarget art = not (isSpecialLayout (layoutNameFor art) || isRequestTimeOnly art)
 
 compactTitle :: PreambleData -> Text
 compactTitle p = mconcat [title p]

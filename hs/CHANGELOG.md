@@ -1,17 +1,5 @@
 # Unreleased
 
-## Changed
-
-- A `route` in a build-info section needs `"layout":"dynamic"` and the `Public`
-  status (the default). With another layout or status, it is now an error with
-  the name of the file, for every command; during a live reload, such an error
-  keeps the previous version of the site. The page could not be rendered:
-  `produce` failed on it and on the feeds that list it
-  (`UnsupportedConversionFormat TramajDoc`), and `serve` answered 500 there.
-  Two kinds of pages did work and must be edited: for a page answered by
-  `serve --dynamic`, set the layout to `dynamic`; for an ordinary page without
-  any tramaj section, where the `route` had no effect, remove it.
-
 ## Fixed
 
 - `/json/topicsgraph.json` only names pages that exist. It had an article node
@@ -21,6 +9,18 @@
   a site without a `hashtags` page. The topics, hashtags and glossary terms of
   such listing pages no longer put links to them in the topic, hashtag and
   glossary pages, nor in the previous/next arrows of articles.
+- A page with a `route`, tramaj sections and another layout than `dynamic` (or
+  another status than `Public`) no longer breaks the site. Its tramaj sections
+  are only evaluated per request, so `produce` failed on it and on the feeds that
+  list it (`UnsupportedConversionFormat TramajDoc`), and `serve` answered 500
+  there. When its layout needs one of these sections, no static page is made of
+  it and the listings, feeds and graphs leave it out, as for the `dynamic`
+  layout, and a warning names the file. `serve --dynamic` answers its route as
+  before. A page whose `route` has no effect, for want of such sections, is
+  still an ordinary page.
+- A generator section in a tramaj format, on a page with a `route`, is a warning
+  and no longer makes `produce` fail. It does not run, as before; the other
+  generators of the page now do.
 
 # 0.5.0.0
 

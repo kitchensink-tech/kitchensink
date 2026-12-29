@@ -143,11 +143,11 @@ changing them.
 # Build-info of a dynamic page
 
 - `layout`: `"dynamic"`. This is what keeps `produce` from rendering the page
-  as a static one. Use it with `"publicationStatus":"Public"` (the default).
+  as a static one. Use it with `"publicationStatus":"Public"` (the default):
+  with another status, the layout is unknown and the default one applies.
 - `route`: the path of the page. This is what makes `serve --dynamic` answer
   it. Each segment is a literal or a `:name` parameter, which matches any one
-  segment. A `route` with another layout or another publication status is an
-  error: the site does not load, and the message names the file.
+  segment.
 - `rowCap` (optional, default `1000`): the most rows each query of the page
   returns. Further rows are dropped silently.
 - `blobs` (optional, default `"base64"`): how `BLOB` columns reach the
@@ -155,6 +155,14 @@ changing them.
 - `auth` (optional, default `"public"`): `"required"` asks for a
   [sign-in](#sign-in). Any other value, such as `"Required"`, is an error: the
   site does not load. So is `"required"` on a page without a `route`.
+
+A page with a `route` and another layout (or another publication status) is
+answered by `serve --dynamic` all the same, without that layout, which only
+counts for the static page. If the layout needs a tramaj section of the page,
+such as a `tramaj-doc` main content, there is no static page: `produce` and
+`serve` leave the page out as they do for the `dynamic` layout, and a warning
+names the file. Otherwise the page is an ordinary one, and its `route` has no
+effect. Prefer `"layout":"dynamic"` for a page made on request.
 
 A route matches on the exact number of segments: `/books/:id` answers
 `/books/2`, but neither `/books/2/` nor `/books/2/reviews`. Dynamic routes are

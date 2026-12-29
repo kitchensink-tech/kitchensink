@@ -126,21 +126,31 @@ rootDataTarget urlPrefix prefix v loc =
   where
     f _ = Generator $ pure $ Right $ Text.encodeUtf8 v
 
+-- | The generators of an article, without the ones left for request time: they
+-- have no instructions yet, and no request runs a generator.
 generatorInstructions :: Article [Text] -> Assembler [GeneratorInstructionsData]
 generatorInstructions art =
     getSections art isGeneratorInstructions
-        >>= traverse (fmap extract . jsonSection)
+        >>= traverse (fmap extract . jsonSection) . List.filter (not . isLeftForRequest)
 
 -- | What 'siteTargets' silently works around: an article whose @layout@ is not
 -- one we know (or whose build-info section cannot be read) is rendered with the
--- default layout, and an article whose generator sections cannot be read gets no
--- generator targets.
+-- default layout, an article that can only be rendered per request though its
+-- layout is an ordinary one gets no page, and an article whose generator sections
+-- cannot be read gets no generator targets.
 siteDiagnostics :: Site -> [Diagnostic]
 siteDiagnostics site = concatMap articleDiagnostics site.articles
   where
     articleDiagnostics :: Sourced (Article [Text]) -> [Diagnostic]
     articleDiagnostics (Sourced loc art) =
-        layoutDiagnostics loc art <> generatorDiagnostics loc art
+        routeDiagnostics loc art <> layoutDiagnostics loc art <> generatorDiagnostics loc art
+
+    routeDiagnostics :: SourceLocation -> Article [Text] -> [Diagnostic]
+    routeDiagnostics loc art =
+        [ Diagnostic Warning loc "this page has a \"route\" and tramaj sections, which are only evaluated for a request to that route (serve --dynamic): no static page is made of it, and listings, feeds and graphs leave it out; \"layout\":\"dynamic\" (with the Public status) says so without this warning"
+        | isRequestTimeOnly art
+        , layoutNameFor art /= DynamicPage
+        ]
 
     layoutDiagnostics :: SourceLocation -> Article [Text] -> [Diagnostic]
     layoutDiagnostics loc art
@@ -154,11 +164,21 @@ siteDiagnostics site = concatMap articleDiagnostics site.articles
 
     generatorDiagnostics :: SourceLocation -> Article [Text] -> [Diagnostic]
     generatorDiagnostics loc art =
-        either
-            (\err -> [Diagnostic Failure loc ("unreadable generator section (" <> Text.pack (show err) <> "), no generator target produced")])
-            (const [])
+        [ Diagnostic Warning loc "a generator section in a tramaj format does not run on a page with a \"route\""
+        | hasGeneratorLeftForRequest art
+        ]
+            <> either
+                (\err -> [Diagnostic Failure loc ("unreadable generator section (" <> Text.pack (show err) <> "), no generator target produced")])
+                (const [])
+                ( runAssembler
+                    $ generatorInstructions art
+                )
+
+    hasGeneratorLeftForRequest :: Article [Text] -> Bool
+    hasGeneratorLeftForRequest art =
+        either (const False) (List.any isLeftForRequest)
             $ runAssembler
-            $ generatorInstructions art
+            $ getSections art isGeneratorInstructions
 
 siteTargets :: ExecRoot -> OutputPrefix -> MetaData -> Site -> [Target]
 siteTargets execRoot prefix extra wholeSite = allTargets
@@ -171,7 +191,8 @@ siteTargets execRoot prefix extra wholeSite = allTargets
     site = withoutSignInArticles wholeSite
 
     -- The articles that listings, feeds and graphs may point at: the ones whose
-    -- own address exists. A dynamic page has none: no @.html@ file is ever made
+    -- own address exists. A page that can only be rendered per request (see
+    -- 'isRequestTimeOnly') has none: no @.html@ file is ever made
     -- of it, its @route@ is only answered by @serve --dynamic@ (which nothing
     -- here knows about) and can have parameters, and its content is left
     -- unevaluated until a request comes in, so a feed cannot hold it either.
@@ -248,6 +269,9 @@ siteTargets execRoot prefix extra wholeSite = allTargets
                 $ feedForArticles uri
                 $ List.filter (isPublishedArticle . snd)
                 $ List.filter (isListableArticle . snd)
+                -- a glossary has a page whatever its own body is, but the
+                -- entry of a feed holds that body
+                $ List.filter (not . hasContentLeftForRequest . snd)
                 $ targets
 
     feedForArticles :: Atom.URI -> [(Ext.Target z, Article [Text])] -> Atom.Feed
