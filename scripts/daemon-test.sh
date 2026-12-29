@@ -891,6 +891,8 @@ bad_page '"auth":"required" without a route' 'bad-page.cmark: "auth":"required" 
   '{"layout":"article","auth":"required"}'
 bad_page 'a protected page with an unreadable build-info' 'bad-page.cmark: the build-info section has an "auth" key but cannot be read' \
   '{"layout":"dynamic","route":"/bad","auth":"required",}'
+bad_page 'a route on another layout' 'bad-page.cmark: a "route" needs "layout":"dynamic"' \
+  '{"layout":"article","route":"/bad","auth":"required"}'
 
 if [ "${failures}" -ne 0 ]; then
   echo "daemon-test: ${failures} check(s) failed"

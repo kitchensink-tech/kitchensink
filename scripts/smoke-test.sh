@@ -87,6 +87,22 @@ check_json() {
   fi
 }
 
+# check_graph <outDir>: every page, topic and hashtag of the site graph is a
+# file of the output (sites without a basePath only).
+check_graph() {
+  local out=$1 graph=$1/json/topicsgraph.json urls url absent=""
+  urls=$(jq -r '.nodes[][1] | select(.tag | IN("ArticleNode", "TopicNode", "HashTagNode")) | .contents[0]' "${graph}") || urls=""
+  while IFS= read -r url; do
+    [ -f "${out}${url}" ] || absent="${absent} ${url}"
+  done <<< "${urls}"
+  if [ -n "${urls}" ] && [ -z "${absent}" ]; then
+    echo "  ok   ${graph#"${workdir}/"} only names pages that exist"
+  else
+    echo "  FAIL ${graph#"${workdir}/"} is empty or names pages that do not exist:${absent}"
+    failures=$((failures + 1))
+  fi
+}
+
 # produce <name> <srcDir> <outDir>: fails the whole test if produce fails.
 produce() {
   local name=$1 src=$2 out=$3
@@ -123,6 +139,8 @@ check_grep "<entry" "${www}/atom.xml"
 check_file "${www}/sitemap.txt"
 check_json '.paths | length > 0' "${www}/json/paths.json"
 check_file "${www}/topics/some-topic.html"
+check_graph "${www}"
+check_json '[.nodes[] | .[1].tag] | contains(["TopicNode", "HashTagNode"])' "${www}/json/topicsgraph.json"
 # vector images are images too
 check_file "${www}/images/mark.svg"
 # the not-found layout: /404.html, noindex, kept out of the sitemap and of the listings
@@ -210,6 +228,7 @@ for missing in topics hashtags; do
   rm "${without}/src/${missing}.cmark"
   produce "without-${missing}" "${without}/src" "${without}/www"
   check_grep "<entry" "${without}/www/hashtags/super-hashtag.atom"
+  check_graph "${without}/www"
 done
 check_file "${workdir}/without-topics/www/hashtags/super-hashtag.html"
 
@@ -427,6 +446,20 @@ else
   check_grep 'admin-profile.cmark: unknown "auth" value' "${workdir}/dynamic-auth-typo.log"
 fi
 
+# A route on a page that is not a dynamic one is refused, with the name of the
+# file: the page could not be rendered, nor the feeds that list it.
+rm "${dyncase}/src/admin-profile.cmark"
+for buildinfo in '{"layout":"article","route":"/users/:id"}' '{"layout":"dynamic","publicationStatus":"Archived","route":"/users/:id"}'; do
+  sed "2s#.*#${buildinfo}#" "${dyncase}/src/user-profile.cmark" > "${dyncase}/src/misplaced-route.cmark"
+  echo "== route on another layout: ${buildinfo}"
+  if PATH="${stubs}:${PATH}" "${KITCHEN_SINK}" produce --srcDir "${dyncase}/src" --outDir "${dyncase}/www" > "${workdir}/misplaced-route.log" 2>&1; then
+    echo "  FAIL produce must reject a route on another layout"
+    failures=$((failures + 1))
+  else
+    check_grep 'misplaced-route.cmark: a "route" needs "layout":"dynamic"' "${workdir}/misplaced-route.log"
+  fi
+done
+
 # 2. The project website, which exercises most section types.
 web="${workdir}/website"
 bash scaffolding/outputdir.sh "${web}" > /dev/null
@@ -471,6 +504,7 @@ check_grep "<entry" "${web}/atom.xml"
 check_grep "/index.html" "${web}/sitemap.txt"
 check_json '.paths | length > 0' "${web}/json/paths.json"
 check_json 'type == "object"' "${web}/json/topicsgraph.json"
+check_graph "${web}"
 # the documentation layout: a table of contents, and previous/next links between its pages
 check_grep 'class="doc-toc"' "${web}/documentation-layout.html"
 check_grep 'href="#using-the-layout"' "${web}/documentation-layout.html"
