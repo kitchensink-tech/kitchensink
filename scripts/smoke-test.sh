@@ -446,18 +446,48 @@ else
   check_grep 'admin-profile.cmark: unknown "auth" value' "${workdir}/dynamic-auth-typo.log"
 fi
 
-# A route on a page that is not a dynamic one is refused, with the name of the
-# file: the page could not be rendered, nor the feeds that list it.
-rm "${dyncase}/src/admin-profile.cmark"
-for buildinfo in '{"layout":"article","route":"/users/:id"}' '{"layout":"dynamic","publicationStatus":"Archived","route":"/users/:id"}'; do
-  sed "2s#.*#${buildinfo}#" "${dyncase}/src/user-profile.cmark" > "${dyncase}/src/misplaced-route.cmark"
-  echo "== route on another layout: ${buildinfo}"
-  if PATH="${stubs}:${PATH}" "${KITCHEN_SINK}" produce --srcDir "${dyncase}/src" --outDir "${dyncase}/www" > "${workdir}/misplaced-route.log" 2>&1; then
-    echo "  FAIL produce must reject a route on another layout"
+# A route on a page with another layout or status is not an error. When the
+# layout needs a tramaj section, left for request time, the page has no static
+# address: it is left out like a dynamic one, with a warning, and with
+# "auth":"required" nothing of it is written. Without such a section it is an
+# ordinary page.
+rm "${dyncase}/src/admin-profile.cmark" "${dyncase}/src/staging.json" "${dyncase}/src/production.json"
+{
+  sed '2s#.*#{"layout":"article","route":"/plain"}#; /tramaj-doc/,$d; s#The team#Plain page#' "${dyncase}/src/team.cmark"
+  printf '=base:dataset.tramaj-json unused\n{ format: "json", contents: {} }\n\n'
+  printf '=generator:cmd.tramaj-json\n{ format: "json", contents: {} }\n\n'
+  printf '=generator:cmd.json\n{"cmd":"echo","args":["KS-PLAIN generated"],"target":"plain.txt"}\n\n'
+  printf '=base:main-content.cmark\nKS-PLAIN #plaintag\n'
+} > "${dyncase}/src/plain-route.cmark"
+sed '2s#.*#{"layout":"article","route":"/people/:id","auth":"required"}#; s#=base:glossary.json#=base:dataset.json ledger\n{"note":"KS-PRIVATE"}\n\n=generator:cmd.json\n{"cmd":"echo","args":["KS-PRIVATE"],"target":"private.txt"}\n\n&#; s#User profile#KS-PRIVATE title#; s#only-dynamic#private-topic#' \
+  "${dyncase}/src/user-profile.cmark" > "${dyncase}/src/private-route.cmark"
+n=0
+for buildinfo in '{"layout":"article","route":"/people/:id"}' '{"layout":"listing","route":"/people/:id"}' '{"layout":"dynamic","publicationStatus":"Archived","route":"/people/:id"}'; do
+  n=$((n + 1))
+  out="${workdir}/route-${n}"
+  sed "2s#.*#${buildinfo}#; s#User profile#Routed#; s#only-dynamic#only-routed#; s#onlydynamictag#onlyroutedtag#; s#KS-DYNAMIC-TERM#KS-ROUTED-TERM#" \
+    "${dyncase}/src/user-profile.cmark" > "${dyncase}/src/routed.cmark"
+  bash scaffolding/outputdir.sh "${out}" > /dev/null
+  produce "route-${n}" "${dyncase}/src" "${out}"
+  check_grep 'routed.cmark: warning: this page has a "route"' "${workdir}/route-${n}.log"
+  check_grep 'private-route.cmark: warning: this page has a "route"' "${workdir}/route-${n}.log"
+  check_no_grep 'plain-route.cmark: warning: this page has a "route"' "${workdir}/route-${n}.log"
+  listed=$(grep -rlE '/routed\.html|only-routed|onlyroutedtag|KS-ROUTED-TERM' "${out}" --exclude='routed.cmark.*' || true; \
+    find "${out}" -name 'routed.html' -o -name '*only-routed*' -o -name '*onlyroutedtag*')
+  leaked=$(grep -rlE 'KS-PRIVATE|private-route|private-topic' "${out}" || true; find "${out}" -name '*private*')
+  if [ -n "${listed}${leaked}" ]; then
+    echo "  FAIL a page left for request time is listed, or a protected one written, in:"
+    printf '%s\n' "${listed}" "${leaked}" | sed 's/^/    /'
     failures=$((failures + 1))
   else
-    check_grep 'misplaced-route.cmark: a "route" needs "layout":"dynamic"' "${workdir}/misplaced-route.log"
+    echo "  ok   the routed page is listed nowhere, and nothing of the protected one is written"
   fi
+  check_graph "${out}"
+  check_grep 'KS-PLAIN' "${out}/plain-route.html"
+  check_grep 'KS-PLAIN' "${out}/topics/people.atom"
+  check_grep '/plain-route.html' "${out}/index.html"
+  check_grep '/plain-route.html' "${out}/sitemap.txt"
+  check_grep 'KS-PLAIN generated' "${out}/gen/out/plain-route.cmark__plain.txt"
 done
 
 # 2. The project website, which exercises most section types.

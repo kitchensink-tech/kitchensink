@@ -664,6 +664,14 @@ SELECT coalesce(:user_id, 'nobody') AS name, :id AS id, coalesce(:color, 'no col
 =base:main-content.tramaj-doc
 .div(map($ctx.datasets.who, (w) => .p($w.name, "/", $w.id, "/", $w.color)))
 EOF_PAGE
+# the same two pages with another layout, or another status: they have no static
+# page either, and serve --dynamic answers them as well
+sed -e 's#"layout":"dynamic"#"layout":"article"#; s#/my/ledger#/my/other-ledger#' \
+  "${dyn}/src/my-ledger.cmark" > "${dyn}/src/other-ledger.cmark"
+sed -e 's#"layout":"dynamic"#"layout":"article"#; s#/whoami/:id#/article-whoami/:id#; s#some topic#some topic","only routed#' \
+  "${dyn}/src/whoami.cmark" > "${dyn}/src/article-whoami.cmark"
+sed -e 's#"publicationStatus":"Public"#"publicationStatus":"Archived"#; s#/whoami/:id#/archived-whoami/:id#' \
+  "${dyn}/src/whoami.cmark" > "${dyn}/src/archived-whoami.cmark"
 cat > "${dyn}/src/broken-query.cmark" << 'EOF_PAGE'
 =base:build-info.json
 {"layout":"dynamic","publicationStatus":"Public","route":"/broken"}
@@ -732,9 +740,12 @@ no_leak() {
     /text/my-ledger.cmark.text /raw/data/my-ledger.cmark__ledger1.json /raw/data/my-ledger.cmark__rows2.csv \
     /raw/data/my-ledger.cmark__computed3.tramaj-json /raw/data/my-ledger.cmark__mine4.sql \
     /gen/out/my-ledger.cmark__private.txt /topics/private-topic.html /topics/private-topic.atom \
+    /other-ledger /other-ledger.html /json/other-ledger.cmark.json /text/other-ledger.cmark.text \
+    /raw/data/other-ledger.cmark__ledger1.json /raw/data/other-ledger.cmark__computed3.tramaj-json \
+    /gen/out/other-ledger.cmark__private.txt \
     /hashtags/privatetag.html /raw/production.json /raw/staging.json /raw/kitchen-sink.json >> "${paths}"
   while read -r path; do
-    if curl -s --max-time 20 "$@" "${url}${path}" | grep -aqE 'KS-PRIVATE|my-ledger|privatetag|cookieSecret|throwaway-example-secret|pbkdf2-sha256'; then
+    if curl -s --max-time 20 "$@" "${url}${path}" | grep -aqE 'KS-PRIVATE|(my|other)-ledger|privatetag|cookieSecret|throwaway-example-secret|pbkdf2-sha256'; then
       echo "       leak: ${path}"
       leaks=$((leaks + 1))
     fi
@@ -748,13 +759,15 @@ no_leak() {
 
 # not_listed <label> <base url> [curl args...]: the public dynamic page has a
 # topic and a glossary, but no static address: every URL the daemon lists
-# answers (the feed of that topic included), and none links to whoami.html
+# answers (the feed of that topic included), and none links to whoami.html. The
+# same goes for the pages with a route and another layout or status.
 not_listed() {
   local label=$1 url=$2
   shift 2
   local paths="${workdir}/dyn-paths" path code bad=0
   curl -s --max-time 20 "$@" "${url}/json/paths.json" | jq -r '.paths[][0]' > "${paths}"
   if ! grep -qx '/topics/some-topic.atom' "${paths}"; then fail "${label}: no feed for the topic of the dynamic page"; fi
+  if grep -E 'only-routed|whoami\.html' "${paths}"; then fail "${label}: a page or topic without a static address is listed"; fi
   while read -r path; do
     code=$(curl -s -o "${workdir}/dyn-body" -w '%{http_code}' --max-time 20 "$@" "${url}${path}" || true)
     if [ "${code}" != 200 ] || grep -aqF 'whoami.html' "${workdir}/dyn-body"; then
@@ -806,6 +819,19 @@ if wait_http serve-dynamic "${dyn_url}/index.html"; then
   dyn_expect "?user_id= does not sign in" 200 "nobody/7/red" "${dyn_url}/whoami/7?user_id=alice&color=red"
   dyn_expect "?user%5Fid= neither" 200 "nobody/7" "${dyn_url}/whoami/7?user%5Fid=alice"
   dyn_expect "a signed-in user on a public page" 200 "alice/7" "${dyn_url}/whoami/7?user_id=mallory" -b "${workdir}/alice.jar"
+
+  dyn_expect "a route on the article layout" 200 "nobody/7" "${dyn_url}/article-whoami/7"
+  dyn_expect "a route on an archived page" 200 "nobody/7" "${dyn_url}/archived-whoami/7"
+  dyn_expect "... which have no static page" 404 "not found" "${dyn_url}/article-whoami.html"
+  dyn_expect "a protected route on the article layout" 401 "authentication required" "${dyn_url}/my/other-ledger"
+  dyn_expect "... for signed-in users" 200 "<li>Emma</li>" "${dyn_url}/my/other-ledger" -b "${workdir}/alice.jar"
+  for page in article-whoami archived-whoami other-ledger; do
+    if grep -q "${page}.cmark: warning: this page has a \"route\"" "${workdir}/serve-dynamic.log"; then
+      ok "${page}: a warning names the file"
+    else
+      fail "${page}: no warning about its route"
+    fi
+  done
 
   dyn_expect "a failing query" 500 "could not be rendered" "${dyn_url}/broken"
   if grep -qE 'no_such_table|library.db|SQL' "${workdir}/dyn-body"; then
@@ -891,8 +917,6 @@ bad_page '"auth":"required" without a route' 'bad-page.cmark: "auth":"required" 
   '{"layout":"article","auth":"required"}'
 bad_page 'a protected page with an unreadable build-info' 'bad-page.cmark: the build-info section has an "auth" key but cannot be read' \
   '{"layout":"dynamic","route":"/bad","auth":"required",}'
-bad_page 'a route on another layout' 'bad-page.cmark: a "route" needs "layout":"dynamic"' \
-  '{"layout":"article","route":"/bad","auth":"required"}'
 
 if [ "${failures}" -ne 0 ]; then
   echo "daemon-test: ${failures} check(s) failed"
