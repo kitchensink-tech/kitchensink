@@ -143,11 +143,11 @@ changing them.
 # Build-info of a dynamic page
 
 - `layout`: `"dynamic"`. This is what keeps `produce` from rendering the page
-  as a static one. Use it with `"publicationStatus":"Public"` (the default):
-  with another status, the layout is unknown and the default one applies.
+  as a static one. Use it with `"publicationStatus":"Public"` (the default).
 - `route`: the path of the page. This is what makes `serve --dynamic` answer
   it. Each segment is a literal or a `:name` parameter, which matches any one
-  segment.
+  segment. A `route` with another layout or another publication status is an
+  error: the site does not load, and the message names the file.
 - `rowCap` (optional, default `1000`): the most rows each query of the page
   returns. Further rows are dropped silently.
 - `blobs` (optional, default `"base64"`): how `BLOB` columns reach the

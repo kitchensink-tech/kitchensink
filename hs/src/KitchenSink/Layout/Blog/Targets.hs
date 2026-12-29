@@ -170,13 +170,21 @@ siteTargets execRoot prefix extra wholeSite = allTargets
     site :: Site
     site = withoutSignInArticles wholeSite
 
-    -- The articles that listings, feeds and graphs may point at. A dynamic page
-    -- has no static address: no @.html@ file is ever made of it, its @route@ is
-    -- only answered by @serve --dynamic@ (which nothing here knows about) and
-    -- can have parameters, and its content is left unevaluated until a request
-    -- comes in, so a feed cannot hold it either.
+    -- The articles that listings, feeds and graphs may point at: the ones whose
+    -- own address exists. A dynamic page has none: no @.html@ file is ever made
+    -- of it, its @route@ is only answered by @serve --dynamic@ (which nothing
+    -- here knows about) and can have parameters, and its content is left
+    -- unevaluated until a request comes in, so a feed cannot hold it either.
+    -- The topics and hashtags listings are only templates for the
+    -- @/topics/*.html@ and @/hashtags/*.html@ pages. The glossary has a page,
+    -- made of the first such article (see 'glossaryTargets').
     listedArticles :: [Sourced (Article [Text])]
-    listedArticles = List.filter ((/= DynamicPage) . layoutNameFor . obj) site.articles
+    listedArticles = List.filter hasOwnAddress site.articles
+      where
+        hasOwnAddress (Sourced loc art) = case layoutNameFor art of
+            GlossaryPage -> Just loc == glossaryLocation
+            _ -> isConcreteTarget art
+        glossaryLocation = (\(Sourced loc _) -> loc) <$> lookupSpecialArticleSource SpecialArticles.Glossary site
 
     urlPrefix :: UrlPrefix
     urlPrefix = extra.pathPrefix
@@ -213,7 +221,7 @@ siteTargets execRoot prefix extra wholeSite = allTargets
     jsonDataTargets =
         [ jsonDataTarget urlPrefix prefix (pathList) "paths.json"
         , jsonDataTarget urlPrefix prefix (filecounts site) "filecounts.json"
-        , jsonDataTarget urlPrefix prefix (topicsgraph urlPrefix (ExternalSitesInfo $ externalKitchenSinkURLs extra) stats) "topicsgraph.json"
+        , jsonDataTarget urlPrefix prefix (topicsgraph urlPrefix (ExternalSitesInfo $ externalKitchenSinkURLs extra) graphStats) "topicsgraph.json"
         ]
             <> [ jsonDataTarget urlPrefix prefix (documentationSearchIndex articleTargets) "doc-search.json"
                | not (List.null (documentationPages articleTargets))
@@ -412,6 +420,17 @@ siteTargets execRoot prefix extra wholeSite = allTargets
 
     stats :: TopicStats
     stats = buildTopicStats listedArticles (fmap (const ()) . articleTarget)
+
+    -- A topic or a hashtag is an address in the site graph, and it has a page
+    -- only when the site has the matching listing.
+    graphStats :: TopicStats
+    graphStats =
+        stats
+            { byTopic = ifListing SpecialArticles.Topics (byTopic stats)
+            , byHashTag = ifListing SpecialArticles.HashTagListings (byHashTag stats)
+            }
+      where
+        ifListing listing entries = maybe Map.empty (const entries) (lookupSpecialArticle listing site)
 
     wholeGlossary :: WholeGlossary
     wholeGlossary = buildWholeGlossary listedArticles (fmap (const ()) . articleTarget)

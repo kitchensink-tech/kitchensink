@@ -1,3 +1,27 @@
+# Unreleased
+
+## Changed
+
+- A `route` in a build-info section needs `"layout":"dynamic"` and the `Public`
+  status (the default). With another layout or status, it is now an error with
+  the name of the file, for every command; during a live reload, such an error
+  keeps the previous version of the site. The page could not be rendered:
+  `produce` failed on it and on the feeds that list it
+  (`UnsupportedConversionFormat TramajDoc`), and `serve` answered 500 there.
+  Two kinds of pages did work and must be edited: for a page answered by
+  `serve --dynamic`, set the layout to `dynamic`; for an ordinary page without
+  any tramaj section, where the `route` had no effect, remove it.
+
+## Fixed
+
+- `/json/topicsgraph.json` only names pages that exist. It had an article node
+  for the pages with the `topics` and `hashtags` layouts (`/topics.html`,
+  `/hashtags.html`), of which no page is made, and for a second `glossary` page.
+  It also had the topics of a site without a `topics` page, and the hashtags of
+  a site without a `hashtags` page. The topics, hashtags and glossary terms of
+  such listing pages no longer put links to them in the topic, hashtag and
+  glossary pages, nor in the previous/next arrows of articles.
+
 # 0.5.0.0
 
 **A security release: upgrade if a page of your site requires a sign-in**

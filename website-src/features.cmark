@@ -733,6 +733,9 @@ although I have no great use-case yet for these.
 Kitchen-Sink processes all of the above information (topics, links between
 pages, image lists, etc.) to populate a [JSON representation of a
 graph](/json/topicsgraph.json) summarizing the structure of the whole site.
+The graph only has pages that exist: a topic (or a hashtag) is in it when the
+site has a page with the `topics` (or `hashtags`) layout, which is what gives
+each topic (or hashtag) its page.
 This special target is built with the website and you can be creative with it.
 So far, Kitchen-Sink provides a [PureScript compiled to
 JavaScript](/js/topicgraph.js) minimal app to turn the graph into an

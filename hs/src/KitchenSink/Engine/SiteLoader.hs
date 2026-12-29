@@ -11,7 +11,7 @@ import Data.ByteString.Lazy qualified as LByteString
 import Data.List qualified as List
 import Data.Map (Map)
 import Data.Map qualified as Map
-import Data.Maybe (isJust)
+import Data.Maybe (catMaybes, fromMaybe, isJust)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text
 import Data.Text.IO qualified as Text
@@ -33,9 +33,11 @@ import Control.Monad.State
 import KitchenSink.Core.Access (AuthPolicy (..), articleAuthPolicy)
 import KitchenSink.Core.Build.Site
 import KitchenSink.Core.Build.Target
-import KitchenSink.Core.Section
+import KitchenSink.Core.Section hiding (PublicationStatus (..))
+import KitchenSink.Core.Section qualified as Section
 import KitchenSink.Engine.Templating (TemplatingError)
 import KitchenSink.Engine.Templating qualified as Templating
+import KitchenSink.Layout.Blog.ArticleTypes (ArticleLayout (DynamicPage), effectiveLayout)
 import KitchenSink.Prelude
 
 data LogMsg ext
@@ -71,6 +73,7 @@ loadArticle vars pathPrefix extras globalLibs trace path = do
         Right art -> do
             loaded <- evalSections art
             checkAccess loaded
+            checkRoute loaded
             pure $ Sourced (FileSource path) loaded
   where
     -- A page its author meant to protect must never load as a public one:
@@ -81,6 +84,11 @@ loadArticle vars pathPrefix extras globalLibs trace path = do
             | not (isDynamicArticle art) ->
                 refuse "\"auth\":\"required\" only protects a dynamic page: its =base:build-info.json needs a \"route\" (and no unreadable field)"
         Right _ -> pure ()
+    -- The sections of a page with a route are left unevaluated (see
+    -- 'isDynamicArticle'), so no other layout can render it.
+    checkRoute art =
+        when (isDynamicArticle art && not (hasDynamicLayout art))
+            $ refuse "a \"route\" needs \"layout\":\"dynamic\" and \"publicationStatus\":\"Public\" (the default) in =base:build-info.json: use them for a page made on request, or remove the \"route\" for an ordinary page"
     refuse err = ioError $ userError $ path <> ": " <> err
     env = EvalEnv path vars pathPrefix trace
     evalSections art = evalStateT (overSections (evalSection env) art) (newState (isDynamicArticle art) globalLibs)
@@ -94,14 +102,21 @@ left untouched here, since @$ctx.request@ only exists once an actual request
 comes in.
 -}
 isDynamicArticle :: Article ext [Text] -> Bool
-isDynamicArticle (Article _ secs) =
-    List.any hasRoute secs
-  where
-    hasRoute (Section BuildInfo Json body) =
-        case Aeson.decode (LByteString.fromStrict $ Text.encodeUtf8 $ Text.unlines body) of
-            Just (binfo :: BuildInfoData) -> isJust (route binfo)
-            Nothing -> False
-    hasRoute _ = False
+isDynamicArticle = List.any (isJust . route) . catMaybes . buildInfos
+
+-- | Whether the layout an article is rendered with, which its first
+-- build-info section decides, is the one of dynamic pages.
+hasDynamicLayout :: Article ext [Text] -> Bool
+hasDynamicLayout art = case buildInfos art of
+    Just binfo : _ -> effectiveLayout (fromMaybe Section.Public (publicationStatus binfo)) (layout binfo) == DynamicPage
+    _ -> False
+
+-- | The build-info sections of an article, 'Nothing' for the unreadable ones.
+buildInfos :: Article ext [Text] -> [Maybe BuildInfoData]
+buildInfos (Article _ secs) =
+    [ if fmt == Json then Aeson.decode (LByteString.fromStrict $ Text.encodeUtf8 $ Text.unlines body) else Nothing
+    | Section BuildInfo fmt body <- secs
+    ]
 
 {- | Parses every @library.templating-lib@ section out of a set of
 templating-library-only files (a @*.cmark-tramaj@ file, picked up by
