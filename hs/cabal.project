@@ -7,11 +7,8 @@ with-compiler: ghc-9.10.3
 package kitchen-sink
     flags: +werror +purescript-bridge
 
--- GHC 9.14 (`cabal build -w ghc-9.14.2`): releases on Hackage that build with
--- it, but whose bounds do not say so yet. Each line goes away with a metadata
--- revision (or a release) of the package it names. GHC 9.10.3 needs none.
+-- GHC 9.14 (`cabal build -w ghc-9.14.2`): feed 1.3.2.1 builds with it, but its
+-- bound on base does not say so yet. This goes away with a metadata revision
+-- (or a release) of feed. GHC 9.10.3 does not need it.
 if impl(ghc >= 9.14)
-    allow-newer:
-        tramaj-hs:base
-      , prodapi-web:http-api-data
-      , feed:base
+    allow-newer: feed:base
