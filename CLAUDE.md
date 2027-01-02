@@ -17,7 +17,9 @@ scripts/      Dev helpers (smoke test, scaffold checks, JS bundling), run from a
 
 ## Build & run
 
-All Haskell work happens in `hs/`. GHC 9.10.3 / cabal 3.12 (pinned via `with-compiler` in `cabal.project`); all dependencies (prodapi-*, purescript-bridge, prometheus-client, tramaj-hs) now come from Hackage, with PVP bounds in `kitchen-sink.cabal`. The library targets aeson 2.3, crypton 2.x (`Data.ByteArray` from `ram`, not `memory`), tls 2.4+ and tramaj-hs 0.5; the build solves without any `allow-newer`.
+All Haskell work happens in `hs/`. GHC 9.10.3 / cabal 3.12 (pinned via `with-compiler` in `cabal.project`); all dependencies (prodapi-*, purescript-bridge, prometheus-client, tramaj-hs) now come from Hackage, with PVP bounds in `kitchen-sink.cabal`. The library targets aeson 2.3, crypton 2.x (`Data.ByteArray` from `ram`, not `memory`), tls 2.4+ and tramaj-hs 0.5; with GHC 9.10.3 the build solves without any `allow-newer`.
+
+GHC 9.14.2 works too: `cabal build -w ghc-9.14.2 --builddir=dist-newstyle/ghc-9.14` (with cabal 3.18; older ones compile the modules of a package one by one). `cabal.project` has `allow-newer: feed:base` for it, until a feed release or revision admits it (an index older than 2027-01-02 lacks the prodapi-web and tramaj-hs revisions it needs: run `cabal update`).
 
 ```bash
 cd hs

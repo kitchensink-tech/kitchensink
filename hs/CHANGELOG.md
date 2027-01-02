@@ -1,5 +1,10 @@
 # Unreleased
 
+## Changed
+
+- Builds with GHC 9.14.2 (`base` 4.22) too. From Hackage, this still needs
+  `allow-newer: feed:base`, until feed admits it.
+
 ## Fixed
 
 - `/json/topicsgraph.json` only names pages that exist. It had an article node

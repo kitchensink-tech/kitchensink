@@ -33,7 +33,7 @@ scripts/      -- test and development scripts
 
 ## requirements
 
-- some Haskell installation with cabal (tested with GHC 9.10.3, the version pinned in `hs/cabal.project`)
+- some Haskell installation with cabal (tested with GHC 9.10.3, the version pinned in `hs/cabal.project`, and GHC 9.14.2)
 - (optional) graphviz for generating images from dot-sources
 
 ## build and install
